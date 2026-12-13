@@ -249,6 +249,36 @@ Contraintes du studio, non négociables :
 - Réponds d'abord avec ta réflexion, titres exacts sur leur ligne : ## Analyse, ## Faits, ## Script, ## Univers.
 - Puis une ligne seule ---JSON--- et un objet JSON sans markdown, de la forme :
 {{"sentences":[{{"display_text":"...","tts_text":"..."}}],"universe":{{"name":"...","motif":"skyline|lab|space|sport|food|dossier|chart|nature|waves|abstract|product","palette":{{"bg":"#112233","mid":"#223344","accent":"#445566","accent2":"#778899","ink":"#f4f4f4","gold":"#ffcc66"}}}},"caption":"...","hashtags":["#tag"]}}
+""" + (DOC_SHOTS_PROMPT if style == "ego" else "")
+
+
+DOC_SHOTS_PROMPT = """
+Style Documentaire HD : ajoute aussi dans le même objet JSON les clés "art" et "shots". C'est ce qui pilote le montage image par image ; le rendu suit ton découpage à la lettre.
+"art": {"look": "en français, l'univers visuel inventé pour CE sujet (décors, métaphores, matières, lumière)", "style_prompt": "in English, one shared art direction for every image (e.g. 'clean cinematic 3D render, soft volumetric light, matte materials, minimal, high contrast')", "palette": {"bg":"#hex","mid":"#hex","accent":"#hex","accent2":"#hex","ink":"#hex"}}
+"shots": liste ordonnée de 9 à 15 plans, chacun :
+{"narration": "extrait EXACT et consécutif du script (la concaténation des narrations = tout le script, rien d'autre)",
+ "shot": "wide|medium|close|insert|top|low|split|travelling",
+ "move": "push_in|pull_out|pan_left|pan_right|tilt_up|tilt_down|drift|orbit",
+ "visual": "in English: a concrete image for THIS idea, specific to the subject (objects, set, metaphor, light, camera angle matching 'shot'). Never generic abstract shapes. No text in the image.",
+ "scene": [{"kind": "sky|sun|beam|prism|spectrum|wave|molecules|planet|horizon|orb|ring|rays|stars|cloud|mountains|city|bars|arrow|eye|grid", "x": 0.5, "y": 0.4, "size": 0.25, "color": "#hex", "color2": "#hex"}],
+ "bg": ["#hex", "#hex"],
+ "focus": [0.5, 0.42],
+ "accent": "#hex",
+ "onscreen": "1 à 3 mots clés en français (ou vide)",
+ "effects": ["particles|dust|sparkle|rays|ripple|glow|flash|shake|highlight|counter"],
+ "counter": {"from": 0, "to": 100, "suffix": " %"},
+ "sfx": "whoosh|pop|click|impact|riser|shimmer|none",
+ "transition": "cut|flash|whip|dissolve|zoom",
+ "image_from": null}
+Règles des plans :
+- Le plan 1 est l'accroche : la question, image la plus forte, mouvement immédiat (push_in ou zoom), sfx impact.
+- Chaque plan dure 3 à 5 s à la voix (environ 8 à 13 mots) ; l'accroche peut être plus courte.
+- Deux plans consécutifs n'ont jamais la même valeur de plan ; utilise au moins 6 valeurs différentes sur la vidéo.
+- "scene" est le décor vectoriel de secours (2 à 5 éléments) si l'image ne peut pas être générée : compose-le pour qu'il raconte la même idée.
+- "focus" = où se trouve le sujet principal dans l'image (x, y de 0 à 1) ; la caméra et les effets s'y accrochent.
+- "image_from" = indice (0 = premier plan) d'un plan précédent dont on recadre l'image (insert, gros plan) ; sinon null.
+- "counter" uniquement si un chiffre vérifié est dit dans la narration ; sinon ne mets pas "counter" dans effects.
+- Varie les effets et bruitages selon ce qui est montré ; reste sobre (2 effets max par plan).
 """
 
 
@@ -302,6 +332,8 @@ async def llm_plan(subject: str, agent: str, style: str, skill_body: str, fact: 
         hashtags = re.findall(r"#\w+", hashtags, flags=re.UNICODE)
     result = {
         "sentences": cleaned,
+        "art": plan.get("art") if isinstance(plan.get("art"), dict) else {},
+        "raw_shots": plan.get("shots") if isinstance(plan.get("shots"), list) else [],
         "universe": universe,
         "caption": str(plan.get("caption") or _caption(subject, agent)),
         "hashtags": [h if str(h).startswith("#") else f"#{h}" for h in hashtags][:8],

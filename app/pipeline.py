@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
@@ -17,10 +18,12 @@ from app.db import create_video, get_skill, update_video
 from app.normalize import normalize_tts
 from app.planner import demo_plan, demo_sections, llm_plan
 from app.render.engine import probe, render_video
-from app.render.mix import SR, load_audio_wav, loop_audio, loudnorm_file, measure_loudness, mix_stems, sfx_track, synth_bed, write_wav
+from app.render.mix import SR, load_audio_wav, loop_audio, loudnorm_file, measure_loudness, mix_ducked, mix_stems, sfx_events, sfx_track, synth_bed, write_wav
+from app.imagery import generate_plates
+from app.scenes import clean_art, clean_shots, demo_shots, display_word_times, doc_shot_lengths_ok, pause_aligned, readable_words, time_shots
 from app.search import search_facts
 from app.timeline import build_shots, ensure_question, sentence_spans, shot_lengths_ok
-from app.tts import synthesize, voice_samples
+from app.tts import synthesize, voice_samples, word_times_path
 
 log = logging.getLogger("studio.pipeline")
 
@@ -226,6 +229,10 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
     await emit(job, {"type": "step", "step": "voix", "status": "done"})
 
     display = " ".join(item["display_text"] for item in sentences)
+    doc = agent == "videos" and style == "ego"
+    if doc:
+        await _produce_doc(job, plan, subject, sentences, voice, duration, work, video_id, demo)
+        return
     words, aligner = align_words(str(work / "voice.wav") if voice is not None else "", display, duration)
     spans = sentence_spans(sentences, duration)
     # Si Whisper a parlé, on répartit quand même l'affichage sur le texte lisible.
@@ -266,6 +273,10 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
     stills = await asyncio.to_thread(render_video, spec, final_wav, out, work, progress)
     await emit(job, {"type": "step", "step": "rendu", "status": "done"})
 
+    await _controls(job, out, levels, aligner, sentences, plan, duration, video_id, stills, demo)
+
+
+async def _controls(job, out: Path, levels: dict, aligner: str, sentences, plan, duration: float, video_id: str, stills, demo: bool) -> None:
     await emit(job, {"type": "step", "step": "controles", "status": "running"})
     info = probe(out)
     problems = []
@@ -315,3 +326,83 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
         "checks": summary,
         "demo": demo,
     })
+
+
+async def _produce_doc(job, plan, subject: str, sentences, voice, duration: float, work: Path, video_id: str, demo: bool) -> None:
+    """Documentaire HD : plan de plans du LLM, calé sur les mots, images par plan, effets et bruitages synchronisés."""
+    words_file = word_times_path(work / "voice.wav")
+    aligner = "proportionnel"
+    aligned: list[dict] = []
+    if words_file.exists():
+        try:
+            aligned = json.loads(words_file.read_text(encoding="utf-8"))
+            aligner = "repères de mots de la voix"
+        except Exception:
+            aligned = []
+    if not aligned:
+        display_tts = " ".join(item["tts_text"] for item in sentences)
+        got, how = align_words(str(work / "voice.wav"), display_tts, duration)
+        if how == "whisper":
+            aligned, aligner = got, "whisper"
+        else:
+            aligned = pause_aligned(voice, SR, sentences, duration)
+            aligner = "silences de la voix + longueur des mots"
+    display_words = readable_words(" ".join(item["display_text"] for item in sentences))
+    words = display_word_times(display_words, aligned, duration)
+
+    art = clean_art(plan.get("art"), (plan.get("universe") or {}).get("palette") or {})
+    shots = clean_shots(plan.get("raw_shots") or [], art)
+    source = "LLM"
+    if len(shots) < 3:
+        shots = clean_shots(demo_shots(subject, sentences), art)
+        source = "local"
+    timed = time_shots(shots, words, duration)
+    if not doc_shot_lengths_ok(timed):
+        raise RuntimeError("Le découpage des plans ne respecte pas 3 à 5 secondes.")
+
+    await emit(job, {"type": "step", "step": "rendu", "status": "running"})
+    kinds = sorted({s["shot"] for s in timed})
+    await _stream_text(job, "rendu", (
+        f"{len(timed)} plans ({source}), {len(kinds)} valeurs de plan : {', '.join(kinds)}. "
+        f"Calage : {aligner}. "
+    ))
+    plates, note = await generate_plates(timed, art, work / "plates")
+    await _stream_text(job, "rendu", note + " ")
+
+    events: list[tuple[float, str, float]] = []
+    for shot in timed:
+        events.append((shot["t0"] if shot["index"] else 0.02, shot["sfx"], 1.0 if not shot.get("derived") else 0.5))
+        if shot.get("onscreen") and shot["index"]:
+            events.append((shot["t0"] + 0.18, "pop", 0.45))
+        if "sparkle" in shot["effects"]:
+            events.append((shot["t0"] + 0.6, "shimmer", 0.35))
+    fx = sfx_events(duration, events)
+    bed = synth_bed("ego", duration)
+    mixed = mix_ducked(voice, bed, fx, duration)
+    rough = work / "mix-rough.wav"
+    final_wav = work / "mix.wav"
+    write_wav(rough, mixed)
+    loudnorm_file(rough, final_wav)
+    levels = measure_loudness(final_wav)
+
+    hook_words = len(readable_words(sentences[0]["display_text"] if sentences else ""))
+    spec = {
+        "style": "doc",
+        "duration": duration,
+        "universe": plan.get("universe") or {},
+        "art": art,
+        "shots": timed,
+        "words": words,
+        "plates": {i: str(p) for i, p in plates.items()},
+        "hook_words": min(hook_words, 14),
+        "spans": sentence_spans(sentences, duration),
+    }
+    (work / "shots.json").write_text(json.dumps({"art": art, "shots": timed}, ensure_ascii=False, indent=1), encoding="utf-8")
+    out = work / "video.mp4"
+
+    def progress(frac: float) -> None:
+        emit_thread(job, {"type": "progress", "step": "rendu", "value": round(frac, 3)})
+
+    stills = await asyncio.to_thread(render_video, spec, final_wav, out, work, progress)
+    await emit(job, {"type": "step", "step": "rendu", "status": "done"})
+    await _controls(job, out, levels, aligner, sentences, plan, duration, video_id, stills, demo)

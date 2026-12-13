@@ -275,3 +275,116 @@ def measure_loudness(path: Path) -> dict:
         "true_peak_db": float(peaks[-1]) if peaks else None,
         "sample_peak_db": sample_peak,
     }
+
+
+
+# ------------------------------------------------------------------ Documentaire HD : bruitages et ducking
+
+def _env(n: int, attack: float, decay: float) -> np.ndarray:
+    t = np.arange(n) / SR
+    return np.minimum(1.0, t / max(1e-4, attack)) * np.exp(-t / max(1e-4, decay))
+
+
+def sfx_sound(kind: str, seed: int = 0) -> np.ndarray:
+    """Bruitages synthétiques courts et doux (pas d'échantillon externe)."""
+    rng = np.random.default_rng(seed + 17)
+    if kind == "whoosh":
+        n = int(0.42 * SR)
+        noise = rng.standard_normal(n).astype(np.float32)
+        t = np.arange(n) / SR
+        # bruit filtré qui monte puis redescend (balayage)
+        k = np.exp(-((t - 0.22) / 0.11) ** 2)
+        smooth = np.convolve(noise, np.ones(9) / 9, mode="same")
+        return (0.5 * smooth * k).astype(np.float32)
+    if kind == "pop":
+        n = int(0.12 * SR)
+        t = np.arange(n) / SR
+        f = 900 * np.exp(-t * 30) + 380
+        return (0.55 * np.sin(2 * np.pi * np.cumsum(f) / SR) * _env(n, 0.002, 0.035)).astype(np.float32)
+    if kind == "click":
+        n = int(0.05 * SR)
+        t = np.arange(n) / SR
+        return (0.45 * np.sin(2 * np.pi * 2400 * t) * _env(n, 0.0005, 0.008)).astype(np.float32)
+    if kind == "impact":
+        n = int(0.9 * SR)
+        t = np.arange(n) / SR
+        f = 120 * np.exp(-t * 6) + 42
+        body = np.sin(2 * np.pi * np.cumsum(f) / SR) * _env(n, 0.003, 0.28)
+        hit = rng.standard_normal(n) * _env(n, 0.001, 0.03) * 0.4
+        return (0.8 * (body + hit)).astype(np.float32)
+    if kind == "riser":
+        n = int(0.8 * SR)
+        t = np.arange(n) / SR
+        f = 300 + 900 * (t / t[-1]) ** 2
+        tone = np.sin(2 * np.pi * np.cumsum(f) / SR) * (t / t[-1]) ** 2 * 0.25
+        air = np.convolve(rng.standard_normal(n), np.ones(7) / 7, mode="same") * (t / t[-1]) ** 2 * 0.25
+        return (tone + air).astype(np.float32)
+    if kind == "shimmer":
+        n = int(0.9 * SR)
+        t = np.arange(n) / SR
+        out = np.zeros(n)
+        for k, f in enumerate((1568, 2093, 2637, 3136)):
+            d = int(k * 0.06 * SR)
+            tt = t[: n - d]
+            out[d:] += np.sin(2 * np.pi * f * tt) * np.exp(-tt * 5) * 0.16
+        return out.astype(np.float32)
+    return np.zeros(1, np.float32)
+
+
+def sfx_events(duration: float, events: list[tuple[float, str, float]]) -> np.ndarray:
+    """events : (instant, type, gain). Le whoosh et le riser sont avancés pour culminer sur la coupe."""
+    n = int(duration * SR)
+    out = np.zeros(n, np.float32)
+    lead = {"whoosh": 0.22, "riser": 0.78}
+    for i, (at, kind, gain) in enumerate(events):
+        if kind == "none":
+            continue
+        snd = sfx_sound(kind, i) * float(gain)
+        start = int((at - lead.get(kind, 0.0)) * SR)
+        if start < 0:
+            snd = snd[-start:]
+            start = 0
+        if start >= n or not len(snd):
+            continue
+        end = min(n, start + len(snd))
+        out[start:end] += snd[: end - start]
+    return out
+
+
+def mix_ducked(voice: np.ndarray, music: np.ndarray, sfx: np.ndarray | None, duration: float) -> np.ndarray:
+    """Musique ~−20 dB sous la voix pendant la parole, remontée dans les silences ; bruitages −16 dB."""
+    n = int(duration * SR)
+    voc = np.zeros(n, np.float32)
+    voc[: min(n, len(voice))] = voice[:n]
+    bed = np.zeros(n, np.float32)
+    bed[: min(n, len(music))] = music[:n]
+    fx = np.zeros(n, np.float32)
+    if sfx is not None:
+        fx[: min(n, len(sfx))] = sfx[:n]
+    voice_rms = _rms(voc) or 0.05
+    hop = int(SR * 0.02)
+    frames = max(1, n // hop)
+    env = np.sqrt(np.mean(np.pad(voc, (0, frames * hop + hop - n))[: frames * hop].reshape(frames, hop) ** 2, axis=1))
+    speaking = (env > voice_rms * 0.12).astype(np.float32)
+    # lissage attaque 60 ms / relâche 300 ms
+    smooth = np.zeros_like(speaking)
+    level = 0.0
+    for i, s in enumerate(speaking):
+        coef = 0.28 if s > level else 0.065
+        level += (s - level) * coef
+        smooth[i] = level
+    gain_db = -13.0 + (-21.0 + 13.0) * smooth
+    gain = np.repeat(10 ** (gain_db / 20), hop)[:n]
+    if len(gain) < n:
+        gain = np.pad(gain, (0, n - len(gain)), mode="edge")
+    music_rms = _rms(bed)
+    if music_rms > 1e-6:
+        bed = bed / music_rms * voice_rms * gain
+    fx_rms = np.max(np.abs(fx)) if len(fx) else 0.0
+    if fx_rms > 1e-6:
+        fx = fx / fx_rms * voice_rms * 10 ** (-9 / 20) * 2.2
+    mixed = voc + bed + fx
+    peak = float(np.max(np.abs(mixed))) if len(mixed) else 0.0
+    if peak > 0.9:
+        mixed *= 0.9 / peak
+    return mixed.astype(np.float32)

@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
-from app.config import ELEVENLABS_MODEL, ELEVENLABS_VOICE_ID, elevenlabs_keys
+from app.config import ELEVENLABS_MODEL, ELEVENLABS_VOICE_ID, elevenlabs_keys, env
 
 log = logging.getLogger("studio.elevenlabs")
 
@@ -269,6 +269,57 @@ async def synthesize_elevenlabs(text: str) -> tuple[bytes, int, list[tuple[int, 
             raise VoiceRefused("ElevenLabs a refusé la voix bibliothèque : " + " | ".join(details))
         raise RuntimeError("génération vide")
     return audio, index, skipped
+
+
+# Voix « premade » d'ElevenLabs, utilisables via l'API même en offre gratuite.
+# Narrateurs masculins graves et posés, corrects en français avec eleven_multilingual_v2.
+FALLBACK_VOICE_DEFAULT = "JBFqnCBsd6RMkjVDRZzb"  # George : conteur chaleureux et posé
+FALLBACK_PREFERRED = ("George", "Daniel", "Brian")
+
+
+def fallback_voice_id() -> str:
+    return env("ELEVENLABS_FALLBACK_VOICE_ID") or FALLBACK_VOICE_DEFAULT
+
+
+async def _pick_premade(key: str) -> tuple[str, str]:
+    """(voice_id, nom). Variable ELEVENLABS_FALLBACK_VOICE_ID d'abord, sinon George/Daniel/Brian."""
+    wanted = fallback_voice_id()
+    status, body, _audio = await _http("GET", "/v1/voices", key)
+    voices = body.get("voices") if isinstance(body, dict) else None
+    voices = voices or []
+    by_id = {str(v.get("voice_id")): v for v in voices}
+    if wanted in by_id:
+        return wanted, str(by_id[wanted].get("name") or wanted)
+    premade = [v for v in voices if str(v.get("category") or "") == "premade"]
+    for name in FALLBACK_PREFERRED:
+        hit = next((v for v in premade if str(v.get("name") or "").split(" ")[0].lower() == name.lower()), None)
+        if hit:
+            return str(hit["voice_id"]), str(hit.get("name") or name)
+    return wanted, "George" if wanted == FALLBACK_VOICE_DEFAULT else wanted
+
+
+async def synthesize_premade(text: str) -> tuple[bytes, int, str]:
+    """Repli après un refus d'offre (402) sur Adrian : voix ElevenLabs par défaut, même modèle.
+    Adrian reste toujours essayé en premier, donc il revient seul quand l'offre est payante."""
+    last = ""
+    for index, key in enumerate(elevenlabs_keys(), start=1):
+        voice_id, name = await _pick_premade(key)
+        status, body, audio = await _http(
+            "POST",
+            f"/v1/text-to-speech/{voice_id}",
+            key,
+            json_body={
+                "text": text,
+                "model_id": ELEVENLABS_MODEL,
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75, "style": 0.0, "use_speaker_boost": True},
+            },
+        )
+        if status < 300 and audio:
+            log.warning("Adrian Laurent refusé (offre gratuite) → voix ElevenLabs par défaut %s (%s), compte %s", name, voice_id, index)
+            return audio, index, name
+        last = f"compte {index} : {api_error_message(body)}"
+        log.warning("voix ElevenLabs par défaut refusée aussi (%s)", last)
+    raise RuntimeError("Voix ElevenLabs par défaut indisponible : " + last)
 
 
 async def list_account_credits() -> list[dict]:

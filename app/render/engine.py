@@ -438,6 +438,13 @@ def render_frame(spec: dict, t: float) -> Image.Image:
     style = spec["style"]
     shots = spec["shots"]
     spans = spec["spans"]
+    if style == "doc":
+        if "_doc" not in spec:
+            from app.render.doc import DocRenderer
+            spec["_doc"] = DocRenderer(spec)
+        frame = spec["_doc"].frame(t)
+        LAST["sub_bottom"] = spec["_doc"].sub_bottom
+        return frame
     shot = _shot_at(shots, t)
     local = (t - shot["t0"]) / max(0.001, shot["t1"] - shot["t0"])
     if style == "8bit":
