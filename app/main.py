@@ -49,6 +49,8 @@ from app.elevenlabs import list_account_credits
 from app.ideas import AGENTS, get_ideas
 from app.pipeline import Job, run_job
 from app.tiktok import (
+    FAIL_REASONS,
+    tiktok_error_parts,
     token_error_message,
     PRIVACY_LABELS,
     TikTokClient,
@@ -538,6 +540,7 @@ async def publish(video_id: str, request: Request):
     token = await _valid_token()
     client = _client()
     size = path.stat().st_size
+    privacy = ""
     if mode == "inbox":
         init = await client.init_inbox(token, inbox_init_body(size))
     else:
@@ -558,13 +561,20 @@ async def publish(video_id: str, request: Request):
             init["_warning"] = warning
     message = explain_tiktok_error(init)
     data = init.get("data") or {}
-    if message and not data.get("upload_url"):
-        raise HTTPException(400, message)
+    if (message and not data.get("upload_url")) or not data.get("upload_url"):
+        code, detail, log_id = tiktok_error_parts(init)
+        log.warning(
+            "tiktok publish init refusé video=%s mode=%s privacy=%s size=%d http=%s code=%s message=%s log_id=%s",
+            video_id, mode, privacy, size, init.get("_http_status"), code, detail[:300], log_id,
+        )
+        raise HTTPException(400, message or "TikTok n'a pas renvoyé d'adresse d'envoi.")
     upload_url = data.get("upload_url")
     publish_id = data.get("publish_id") or ""
-    if not upload_url:
-        raise HTTPException(400, message or "TikTok n'a pas renvoyé d'adresse d'envoi.")
-    await client.upload_file(upload_url, str(path), size)
+    try:
+        await client.upload_file(upload_url, str(path), size)
+    except RuntimeError as exc:
+        log.warning("tiktok upload refusé video=%s publish_id=%s : %s", video_id, publish_id, str(exc)[:300])
+        raise HTTPException(400, str(exc)) from exc
     record = save_publish(video_id, mode, publish_id, "PROCESSING_UPLOAD", init.get("_warning") or "")
     return {"id": record, "publish_id": publish_id, "mode": mode, "warning": init.get("_warning")}
 
@@ -581,6 +591,15 @@ async def publish_status(record_id: str):
     data = payload.get("data") or {}
     status = data.get("status") or "UNKNOWN"
     detail = explain_tiktok_error(payload) or data.get("fail_reason") or ""
+    if status == "FAILED" or (detail and not data.get("status")):
+        code, tiktok_message, log_id = tiktok_error_parts(payload)
+        log.warning(
+            "tiktok statut publication=%s statut=%s fail_reason=%s code=%s message=%s log_id=%s",
+            row["publish_id"], status, str(data.get("fail_reason") or "")[:200], code, tiktok_message[:300], log_id,
+        )
+        if status == "FAILED" and data.get("fail_reason"):
+            reason = str(data["fail_reason"])
+            detail = (detail + " " if detail else "") + "Raison TikTok : " + FAIL_REASONS.get(reason, reason)
     labels = {
         "PROCESSING_UPLOAD": "Envoi en cours",
         "PROCESSING_DOWNLOAD": "TikTok récupère la vidéo",

@@ -100,7 +100,8 @@ def chunk_plan(video_size: int) -> tuple[int, int]:
     if video_size <= limit:
         return video_size, 1
     chunk = 10 * 1024 * 1024
-    count = int(math.ceil(video_size / chunk))
+    # TikTok : total_chunk_count = floor(video_size / chunk_size) ; le dernier morceau absorbe le reste.
+    count = max(1, video_size // chunk)
     return chunk, count
 
 
@@ -136,25 +137,73 @@ def inbox_init_body(video_size: int) -> dict:
     }
 
 
+def tiktok_error_parts(payload: dict) -> tuple[str, str, str]:
+    """(code, message, log_id) renvoyés par TikTok. Ne contient jamais de jeton."""
+    error = (payload or {}).get("error")
+    if isinstance(error, dict):
+        return (
+            str(error.get("code") or ""),
+            str(error.get("message") or ""),
+            str(error.get("log_id") or error.get("logid") or ""),
+        )
+    if isinstance(error, str):
+        return error, str((payload or {}).get("error_description") or ""), str((payload or {}).get("log_id") or "")
+    return "", "", ""
+
+
 def explain_tiktok_error(payload: dict) -> str:
-    error = (payload or {}).get("error") or {}
-    code = error.get("code") or ""
-    message = error.get("message") or ""
+    code, message, log_id = tiktok_error_parts(payload)
     if code in {"ok", ""} and not message:
         return ""
     mapping = {
-        "unaudited_client_can_only_post_to_private_accounts": UNAUDITED_MESSAGE,
-        "privacy_level_option_mismatch": "Ce niveau de confidentialité n'est pas autorisé pour ce compte.",
-        "spam_risk_too_many_posts": "TikTok limite le nombre de publications pour le moment. Réessayez plus tard.",
+        "unaudited_client_can_only_post_to_private_accounts": (
+            "TikTok refuse la publication directe : l'application n'est pas encore auditée, "
+            "donc le compte TikTok lui-même doit être réglé en Privé. Ouvrez TikTok > Paramètres et confidentialité > "
+            "Confidentialité et activez « Compte privé », puis réessayez en SELF_ONLY. "
+            "Vous pouvez aussi envoyer la vidéo en brouillon dans l'application TikTok."
+        ),
+        "url_ownership_unverified": "TikTok n'a pas vérifié la propriété de l'adresse de la vidéo (PULL_FROM_URL). Utilisez l'envoi du fichier (FILE_UPLOAD) ou vérifiez le préfixe d'URL pour cette application.",
+        "privacy_level_option_mismatch": "Ce niveau de confidentialité n'est pas autorisé pour ce compte. Choisissez un niveau proposé par TikTok (SELF_ONLY pour une application non auditée).",
+        "spam_risk_too_many_posts": "TikTok limite le nombre de publications pour le moment (spam_risk_too_many_posts). Réessayez plus tard.",
+        "spam_risk_user_banned_from_posting": "TikTok a bloqué les publications depuis l'API pour ce compte.",
+        "reached_active_user_cap": "Le quota quotidien de comptes de test TikTok est atteint. Réessayez demain.",
         "access_token_invalid": "La connexion TikTok a expiré. Reconnectez le compte.",
-        "scope_not_authorized": "Le compte n'a pas accordé les permissions video.publish et video.upload.",
+        "scope_not_authorized": "Le compte n'a pas accordé les permissions video.publish et video.upload. Reconnectez TikTok en acceptant toutes les permissions.",
         "rate_limit_exceeded": "TikTok limite les appels. Patientez une minute.",
+        "invalid_param": "TikTok a refusé un paramètre de la demande.",
     }
     if code in mapping:
-        return mapping[code]
-    if code and code != "ok":
-        return f"TikTok a répondu « {code} ». {message}".strip()
-    return message
+        text = mapping[code]
+    elif code and code != "ok":
+        text = "TikTok a répondu « " + code + " »."
+    else:
+        text = "TikTok a refusé la demande."
+    details = []
+    if code:
+        details.append("code " + code)
+    if message:
+        details.append(message)
+    if log_id:
+        details.append("log_id " + log_id)
+    if details:
+        text += " (TikTok : " + " — ".join(details) + ")"
+    return text
+
+
+FAIL_REASONS = {
+    "file_format_check_failed": "format de fichier non pris en charge",
+    "duration_check_failed": "durée de la vidéo hors limites",
+    "frame_rate_check_failed": "images par seconde hors limites (23 à 60)",
+    "picture_size_check_failed": "dimensions de la vidéo hors limites",
+    "video_pull_failed": "TikTok n'a pas pu télécharger la vidéo",
+    "photo_pull_failed": "TikTok n'a pas pu télécharger la photo",
+    "publish_cancelled": "publication annulée",
+    "auth_removed": "autorisation TikTok retirée",
+    "spam_risk_too_many_posts": "trop de publications, TikTok limite le compte",
+    "spam_risk_user_banned_from_posting": "publications bloquées par TikTok",
+    "spam_risk": "TikTok a jugé la publication à risque de spam",
+    "internal": "erreur interne TikTok, réessayez",
+}
 
 
 class TikTokClient:
@@ -200,9 +249,16 @@ class TikTokClient:
                 json=json_body if json_body is not None else {},
             )
         try:
-            return response.json()
+            payload = response.json()
         except Exception:
-            return {"error": {"code": "bad_response", "message": response.text[:300]}}
+            payload = {"error": {"code": "bad_response", "message": response.text[:300]}}
+        if not isinstance(payload, dict):
+            payload = {"error": {"code": "bad_response", "message": str(payload)[:300]}}
+        err = payload.get("error")
+        if response.status_code >= 300 and not (isinstance(err, dict) and err.get("code") not in (None, "", "ok")):
+            payload["error"] = {"code": "http_%d" % response.status_code, "message": response.text[:300]}
+        payload["_http_status"] = response.status_code
+        return payload
 
     async def creator_info(self, token: str) -> dict:
         return await self._bearer(token, "POST", CREATOR_URL, {})
