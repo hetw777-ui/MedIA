@@ -282,3 +282,19 @@ pre { white-space: pre-wrap; font-family: inherit; margin: 0; }
 .chips.suggest .chip-tag { background: transparent; border-style: dashed; cursor: pointer; }
 .chips.suggest .chip-tag:hover { background: rgba(255, 255, 255, 0.08); }
 #pub-count.over { color: var(--danger); font-weight: 700; }
+
+/* Publication multi-plateformes (social.js) */
+.platform-head { margin: 1.1rem 0 0.4rem; font-size: 1rem; }
+.social-grid { display: grid; gap: 0.8rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-top: 0.6rem; }
+.social-card { background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; }
+.social-card .platform-head { margin-top: 0; }
+.ok-line { color: var(--ok); }
+.platform-picks { border: 1px solid var(--line); border-radius: 14px; padding: 0.5rem 0.8rem; margin: 0.9rem 0 0.4rem; }
+.platform-picks legend { color: var(--muted); font-size: 0.92rem; padding: 0 0.3rem; }
+.platform-list { display: grid; gap: 0.2rem; }
+.platform-list .pick.off { opacity: 0.6; }
+.platform-opts { border-top: 1px solid var(--line); margin-top: 0.7rem; padding-top: 0.3rem; }
+.platform-opts h4 { margin: 0.5rem 0 0; font-size: 0.95rem; }
+.social-results { list-style: none; padding: 0; margin: 0.6rem 0 0; display: grid; gap: 0.35rem; }
+.social-results li { line-height: 1.4; }
+

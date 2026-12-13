@@ -510,6 +510,8 @@ async function loadTikTok() {
   if (!config.tiktok_configured) {
     $("tiktok-state").textContent = "Ajoutez TIKTOK_CLIENT_KEY et TIKTOK_CLIENT_SECRET pour activer la connexion.";
     $("tiktok-login").hidden = true;
+    $("tiktok-off").hidden = true;
+    socialAfterTikTok();
     return;
   }
   $("tiktok-login").hidden = false;
@@ -519,6 +521,7 @@ async function loadTikTok() {
     : "Compte non connecté. La redirection OAuth revient sur cette adresse.";
   $("publish-box").hidden = !(config.tiktok_connected && state.videoId);
   if (config.tiktok_connected && state.videoId) loadPublishDraft();
+  socialAfterTikTok();
   if (config.tiktok_connected) {
     try {
       const creator = await api("/api/tiktok/creator");
@@ -538,6 +541,11 @@ async function loadTikTok() {
       $("creator-line").textContent = error.message;
     }
   }
+}
+
+// YouTube / Instagram / Facebook : voir social.js (cartes de connexion, cases à cocher, publication multiple).
+function socialAfterTikTok() {
+  if (typeof socialRefresh === "function") socialRefresh();
 }
 
 const TITLE_LIMIT = 2200;
@@ -709,7 +717,7 @@ async function pollPublish() {
   }
 }
 
-$("publish-direct").addEventListener("click", () => publish("direct"));
+$("publish-direct").addEventListener("click", () => (typeof publishSelected === "function" ? publishSelected() : publish("direct")));
 $("publish-inbox").addEventListener("click", () => publish("inbox"));
 $("tiktok-off").addEventListener("click", async () => {
   await api("/api/tiktok/disconnect", { method: "POST" });
@@ -800,7 +808,7 @@ async function boot() {
   loadCredits();
   const params = new URLSearchParams(location.search);
   if (params.get("vue")) openView(params.get("vue"));
-  if (params.get("erreur") && $("tiktok-error")) {
+  if (params.get("erreur") && $("tiktok-error") && !params.get("social")) {
     $("tiktok-error").hidden = false;
     $("tiktok-error").textContent = params.get("message") || "La connexion TikTok a échoué.";
   }

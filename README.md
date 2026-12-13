@@ -71,6 +71,10 @@ La voix, s'il y a une clé : **une seule** génération ElevenLabs réussie, voi
 | `TIKTOK_CLIENT_KEY` | Clé client de l'application TikTok. |
 | `TIKTOK_CLIENT_SECRET` | Secret client. |
 | `TIKTOK_APP_AUDITED` | `false` tant que l'app n'est pas auditée. La publication directe reste en `SELF_ONLY`. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Client OAuth Web Google pour YouTube Shorts (redirection `/api/youtube/callback`). |
+| `YOUTUBE_APP_AUDITED` | `false` tant que le projet Google n'a pas passé l'audit de l'API YouTube (vidéos verrouillées en privé). |
+| `META_APP_ID` / `META_APP_SECRET` | Application Meta pour Instagram Reels et Facebook Reels (redirection `/api/meta/callback`). |
+| `META_CONFIG_ID` | Facultatif : configuration Facebook Login for Business. Voir `docs/PUBLICATION_RESEAUX.md`. |
 | `WHISPER_MODEL` | `tiny` par défaut. |
 | `WHISPER_ENABLED` | `auto` n'aligne avec Whisper que si le modèle est déjà téléchargé. `on` le télécharge au premier usage. |
 | `RENDER_PRESET` | `veryfast` (défaut) ou `medium`. |

@@ -60,6 +60,7 @@ from app.db import (
 from app.elevenlabs import list_account_credits
 from app.ideas import AGENTS, get_ideas
 from app.pipeline import Job, run_job
+from app.publishers.routes import router as social_router
 from app.tiktok import (
     FAIL_REASONS,
     tiktok_error_parts,
@@ -104,6 +105,9 @@ RUNNING = False
 
 app = FastAPI(title="MedIA", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(social_router)
+# Retours OAuth YouTube / Meta et vidéo signée (lien temporaire vérifié par signature) : sans session.
+PUBLIC_SOCIAL_PATHS = {"/api/youtube/callback", "/api/meta/callback"}
 
 
 @app.on_event("startup")
@@ -127,7 +131,7 @@ def _locked() -> JSONResponse | None:
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
-    if path in {"/", "/studio", "/terms", "/privacy", "/health"} or path.startswith("/static") or path.startswith("/api/login") or path.startswith("/api/tiktok/callback"):
+    if path in {"/", "/studio", "/terms", "/privacy", "/health"} or path.startswith("/static") or path.startswith("/api/login") or path.startswith("/api/tiktok/callback") or path in PUBLIC_SOCIAL_PATHS or path.startswith("/api/media/"):
         return await call_next(request)
     if path.startswith("/api/"):
         locked = _locked()
