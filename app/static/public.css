@@ -1,0 +1,19 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: #09090d; color: #f4f4f7;
+  font-family: "Segoe UI", "Helvetica Neue", sans-serif; line-height: 1.5;
+}
+a { color: #2de2e6; }
+header, main, footer { width: min(720px, calc(100% - 2rem)); margin: 0 auto; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 1.2rem 0; }
+nav a { margin-left: 0.8rem; text-decoration: none; }
+h1 { letter-spacing: -0.03em; }
+.card { background: #14141c; border: 1px solid rgba(255,255,255,0.08); border-radius: 20px; padding: 1rem 1.1rem; }
+.row { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; }
+.button {
+  background: #ff2d55; color: white; text-decoration: none; border-radius: 999px; padding: 0.7rem 1rem; font-weight: 700;
+}
+footer { color: #a1a1b3; padding: 2rem 0 3rem; font-size: 0.9rem; }
+h2 { margin-top: 2rem; }
+section + section { border-top: 1px solid rgba(255,255,255,0.08); margin-top: 2rem; padding-top: 0.5rem; }

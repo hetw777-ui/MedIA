@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#09090d" />
+  <title>MedIA</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <section id="login" class="gate">
+    <form id="login-form" class="gate-card">
+      <p class="eyebrow">Studio personnel</p>
+      <h1>MedIA</h1>
+      <p class="lead">Trois agents, une seule place pour écrire, rendre et poster des vidéos verticales.</p>
+      <label for="password">Mot de passe</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <button type="submit">Entrer</button>
+      <p id="login-error" class="error" hidden></p>
+      <p class="legal-links"><a href="/">Accueil</a> · <a href="/terms">Conditions</a> · <a href="/privacy">Confidentialité</a></p>
+    </form>
+  </section>
+
+  <div id="shell" hidden>
+    <header class="top">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>
+        <div>
+          <strong>MedIA</strong>
+          <small id="mode-label">Mode démo</small>
+        </div>
+      </div>
+      <button id="logout" type="button" class="ghost">Sortir</button>
+    </header>
+    <p id="demo-banner" class="banner" hidden></p>
+
+    <main>
+      <section id="view-studio" class="view">
+        <h2>Quel agent ?</h2>
+        <div class="agents" id="agents">
+          <button type="button" class="agent active" data-agent="videos">
+            <span>Vidéos</span>
+            <strong>TIK TOK VIDEOS</strong>
+            <em>Explications, actu, tech, jeux</em>
+          </button>
+          <button type="button" class="agent" data-agent="music">
+            <span>Musique</span>
+            <strong>TIK TOK MUSIC</strong>
+            <em>Boucles pour les morceaux Suno</em>
+          </button>
+          <button type="button" class="agent" data-agent="entreprise">
+            <span>Entreprise</span>
+            <strong>TIK TOK ENTREPRISE</strong>
+            <em>Mini-pubs qui donnent envie</em>
+          </button>
+        </div>
+
+        <div id="styles" class="styles">
+          <button type="button" class="chip active" data-style="ego">Ego OpenAI</button>
+          <button type="button" class="chip" data-style="dimensions">Ego Dimensions</button>
+          <button type="button" class="chip" data-style="8bit">8-bit</button>
+        </div>
+
+        <label for="skill">Skill utilisé</label>
+        <select id="skill"></select>
+
+        <div id="music-fields" hidden>
+          <label for="audio">Fichier audio</label>
+          <input id="audio" type="file" accept="audio/*" />
+          <label for="lyrics">Paroles (facultatif)</label>
+          <textarea id="lyrics" rows="4" placeholder="Une ligne par phrase chantée"></textarea>
+        </div>
+
+        <form id="composer" class="composer">
+          <label for="subject">Sujet</label>
+          <textarea id="subject" rows="3" required placeholder="Ex. Pourquoi ce jeu a tout raflé cette année ?"></textarea>
+          <div class="row">
+            <label class="grow">Durée en secondes, facultatif
+              <input id="duration" inputmode="decimal" placeholder="Auto" />
+            </label>
+            <button id="go" type="submit">Générer</button>
+          </div>
+        </form>
+
+        <section id="live" class="live" hidden>
+          <h2>Réflexion en direct</h2>
+          <ol id="steps"></ol>
+        </section>
+
+        <section id="result" class="result" hidden>
+          <div class="phone">
+            <video id="player" controls playsinline></video>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head"><h3>Script</h3><button type="button" data-copy="script">Copier</button></div>
+            <pre id="script"></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head"><h3>Légende</h3><button type="button" data-copy="caption">Copier</button></div>
+            <p id="caption"></p>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head"><h3>Hashtags</h3><button type="button" data-copy="tags">Copier</button></div>
+            <p id="tags"></p>
+          </div>
+          <div class="row">
+            <a id="download" class="button" download>Télécharger</a>
+            <button id="to-tiktok" type="button" class="ghost">Publier</button>
+          </div>
+          <div id="stills" class="stills"></div>
+        </section>
+      </section>
+
+      <section id="view-history" class="view" hidden>
+        <h2>Historique</h2>
+        <div id="history" class="history"></div>
+      </section>
+
+      <section id="view-skills" class="view" hidden>
+        <h2>Skills</h2>
+        <p class="lead">La génération lit toujours la version enregistrée ici.</p>
+        <div id="skill-list" class="skill-list"></div>
+        <article class="editor" id="editor" hidden>
+          <label>Nom <input id="skill-name" /></label>
+          <textarea id="skill-body" rows="16"></textarea>
+          <div class="row">
+            <button id="skill-save" type="button">Enregistrer</button>
+            <button id="skill-duplicate" type="button" class="ghost">Dupliquer</button>
+          </div>
+          <p id="skill-status" class="muted"></p>
+        </article>
+        <form id="new-skill" class="editor">
+          <h3>Ajouter un skill</h3>
+          <label>Nom <input id="new-name" required /></label>
+          <label>Agent
+            <select id="new-agent">
+              <option value="videos">Vidéos</option>
+              <option value="music">Musique</option>
+              <option value="entreprise">Entreprise</option>
+            </select>
+          </label>
+          <textarea id="new-body" rows="6" placeholder="Consignes en markdown"></textarea>
+          <button type="submit">Créer</button>
+        </form>
+      </section>
+
+      <section id="view-tiktok" class="view" hidden>
+        <h2>TikTok</h2>
+        <p id="audit-note" class="banner"></p>
+        <p id="tiktok-state" class="lead"></p>
+        <div class="row">
+          <a id="tiktok-login" class="button" href="/api/tiktok/login">Connecter TikTok</a>
+          <button id="tiktok-off" type="button" class="ghost" hidden>Déconnecter</button>
+        </div>
+        <div id="publish-box" class="editor" hidden>
+          <h3>Envoyer la dernière vidéo</h3>
+          <p id="creator-line" class="muted"></p>
+          <label>Confidentialité <select id="privacy"></select></label>
+          <label class="check"><input id="disable-comment" type="checkbox" /> Désactiver les commentaires</label>
+          <div class="row">
+            <button id="publish-direct" type="button">Publier</button>
+            <button id="publish-inbox" type="button" class="ghost">Brouillon dans l'app</button>
+          </div>
+          <p id="publish-status" class="muted"></p>
+        </div>
+      </section>
+
+      <section id="view-settings" class="view" hidden>
+        <h2>Réglages</h2>
+        <p class="lead">Comptes ElevenLabs, dans l'ordre d'essai. La clé n'est jamais affichée.</p>
+        <div id="accounts" class="history"></div>
+      </section>
+    </main>
+
+    <nav class="tabs">
+      <button type="button" data-view="studio" class="active">Studio</button>
+      <button type="button" data-view="history">Vidéos</button>
+      <button type="button" data-view="skills">Skills</button>
+      <button type="button" data-view="tiktok">TikTok</button>
+      <button type="button" data-view="settings">Réglages</button>
+    </nav>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

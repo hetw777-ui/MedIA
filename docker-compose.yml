@@ -1,0 +1,30 @@
+services:
+  studio:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:-studio}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      DATA_DIR: /data
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-6.2-sol}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_API_KEYS: ${ELEVENLABS_API_KEYS:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-dA8FBAV3PyQ1kS8tHqyE}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-eleven_multilingual_v2}
+      TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      TIKTOK_APP_AUDITED: ${TIKTOK_APP_AUDITED:-false}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      WEB_SEARCH: ${WEB_SEARCH:-auto}
+      WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
+      WHISPER_ENABLED: ${WHISPER_ENABLED:-auto}
+      DEMO_STREAM_DELAY_MS: ${DEMO_STREAM_DELAY_MS:-12}
+      RENDER_PRESET: ${RENDER_PRESET:-veryfast}
+    volumes:
+      - studio-data:/data
+
+volumes:
+  studio-data:
