@@ -606,6 +606,10 @@ async function boot() {
   loadCredits();
   const params = new URLSearchParams(location.search);
   if (params.get("vue")) openView(params.get("vue"));
+  if (params.get("erreur") && $("tiktok-error")) {
+    $("tiktok-error").hidden = false;
+    $("tiktok-error").textContent = params.get("message") || "La connexion TikTok a échoué.";
+  }
 }
 
 boot().catch(() => showLogin());

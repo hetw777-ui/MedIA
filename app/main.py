@@ -7,6 +7,7 @@ import json
 import logging
 import secrets
 import time
+from urllib.parse import urlencode
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -48,6 +49,7 @@ from app.elevenlabs import list_account_credits
 from app.ideas import AGENTS, get_ideas
 from app.pipeline import Job, run_job
 from app.tiktok import (
+    token_error_message,
     PRIVACY_LABELS,
     TikTokClient,
     UNAUDITED_MESSAGE,
@@ -465,18 +467,23 @@ def tiktok_login():
 @app.get("/api/tiktok/callback")
 async def tiktok_callback(code: str = "", state: str = "", error: str = ""):
     if error or not code:
-        return RedirectResponse("/studio?vue=tiktok&erreur=autorise")
+        return RedirectResponse("/studio?" + urlencode({"vue": "tiktok", "erreur": "autorise", "message": "L'autorisation TikTok a été refusée ou interrompue. Relancez la connexion."}))
     verifier = pop_oauth_state(state)
     if not verifier:
-        return RedirectResponse("/studio?vue=tiktok&erreur=state")
+        return RedirectResponse("/studio?" + urlencode({"vue": "tiktok", "erreur": "state", "message": "La demande de connexion TikTok a expiré (état inconnu). Cliquez de nouveau sur Connecter TikTok."}))
     try:
         token = await _client().exchange_code(code, f"{APP_BASE_URL}/api/tiktok/callback", verifier)
     except Exception:
         log.exception("echange jeton tiktok")
         return RedirectResponse("/studio?vue=tiktok&erreur=jeton")
     if not token.get("access_token"):
-        log.info("tiktok token error code=%s", (token.get("error") or token.get("error_description") or "")[:120])
-        return RedirectResponse("/studio?vue=tiktok&erreur=jeton")
+        log.warning(
+            "tiktok token error code=%s description=%s client_key=%s secret_length=%d",
+            str(token.get("error") or "")[:60], str(token.get("error_description") or "")[:200],
+            TIKTOK_CLIENT_KEY, len(TIKTOK_CLIENT_SECRET or ""),
+        )
+        message = token_error_message(token, TIKTOK_CLIENT_KEY)
+        return RedirectResponse("/studio?" + urlencode({"vue": "tiktok", "erreur": "jeton", "message": message}))
     save_tiktok_token(
         token["access_token"], token.get("refresh_token") or "",
         token.get("open_id") or "", int(token.get("expires_in") or 3600), token.get("scope") or "",

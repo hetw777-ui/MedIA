@@ -58,6 +58,23 @@ def authorize_url(client_key: str, redirect_uri: str, state: str, code_challenge
     return f"{AUTH_URL}?{query}"
 
 
+def token_error_message(token: dict, client_key: str = "") -> str:
+    """Message lisible pour un échec de /v2/oauth/token/ (jamais le secret)."""
+    code = str((token or {}).get("error") or "")
+    detail = str((token or {}).get("error_description") or (token or {}).get("message") or "")[:200]
+    if code == "invalid_client":
+        return (
+            "TikTok refuse le couple clé / secret (invalid_client). "
+            f"TIKTOK_CLIENT_SECRET doit être le Client secret de l'application Sandbox (clé {client_key or 'sandbox'}), "
+            "pas celui de la production. Corrigez la variable sur Railway puis réessayez."
+        )
+    if code == "invalid_grant":
+        return "Le code d'autorisation TikTok est expiré ou déjà utilisé, ou l'adresse de retour ne correspond pas. Relancez la connexion."
+    if code:
+        return f"TikTok a refusé l'échange du jeton ({code}). {detail}".strip()
+    return "TikTok n'a pas renvoyé de jeton. " + detail
+
+
 def resolve_privacy(requested: str | None, creator_options: list[str] | None, audited: bool) -> tuple[str, str | None]:
     """Choisit un niveau accepté par TikTok. Retourne (niveau, avertissement)."""
     options = list(creator_options or [])
