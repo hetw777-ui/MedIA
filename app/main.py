@@ -43,6 +43,7 @@ from app.db import (
     save_skill,
     save_tiktok_token,
     seed_skills,
+    rename_builtin_skills,
     update_publish,
 )
 from app.elevenlabs import list_account_credits
@@ -98,6 +99,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def startup() -> None:
     init_db()
     seed_skills(SEED)
+    rename_builtin_skills()
     if app_password() is None:
         log.error("APP_PASSWORD est obligatoire sur Railway.")
     elif not __import__("os").environ.get("APP_PASSWORD"):

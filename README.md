@@ -2,7 +2,7 @@
 
 Application personnelle, en français, pour produire des vidéos TikTok verticales **9:16** et les envoyer sur TikTok. Elle réunit trois agents :
 
-- **TIK TOK VIDEOS** — explications (tech, jeux, actu). Styles : Ego OpenAI (défaut), Ego Dimensions, 8-bit.
+- **TIK TOK VIDEOS** — explications (tech, jeux, actu). Styles : Documentaire HD (défaut), Croquis Stickman, 8-bit.
 - **TIK TOK MUSIC** — boucle visuelle pour un morceau (fichier audio, paroles facultatives), sans personnage.
 - **TIK TOK ENTREPRISE** — mini-pub illustrée pour une marque ou un produit.
 

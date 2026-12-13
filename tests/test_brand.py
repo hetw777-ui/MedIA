@@ -20,3 +20,20 @@ def test_pages_share_media_title_and_icon():
     png = client.get("/static/apple-touch-icon.png")
     assert png.status_code == 200
     assert png.headers["content-type"].startswith("image/png")
+
+
+def test_skill_display_names_are_renamed_but_ids_stay(tmp_path, monkeypatch):
+    import app.db as db
+
+    monkeypatch.setattr(db, "DATA", tmp_path, raising=False)
+    db.init_db()
+    from app.main import SEED
+    db.seed_skills(SEED)
+    with db.connect() as conn:
+        conn.execute("UPDATE skills SET name = 'TikTok Ego OpenAI' WHERE id = 'tiktok-ego-openai'")
+        conn.execute("UPDATE skills SET name = 'TikTok Ego Dimensions' WHERE id = 'tiktok-ego-dimensions'")
+    db.rename_builtin_skills()
+    names = {row["id"]: row["name"] for row in db.list_skills()}
+    assert names["tiktok-ego-openai"] == "Documentaire HD"
+    assert names["tiktok-ego-dimensions"] == "Croquis Stickman"
+    assert "8-bit" in names["tiktok-8-bit-video"]

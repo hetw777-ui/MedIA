@@ -1,5 +1,5 @@
 ---
-name: TikTok Ego Dimensions
+name: Croquis Stickman
 description: >-
   Utiliser ce skill pour produire une vidéo TikTok verticale 9:16 en français
   sans effet 8-bit, dans le style de la vidéo d'Ego sur les dimensions (voix

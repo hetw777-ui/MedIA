@@ -1,5 +1,5 @@
 ---
-name: TikTok Ego OpenAI
+name: Documentaire HD
 description: >-
   Utiliser ce skill par défaut pour produire une vidéo TikTok verticale 9:16 en
   français sans effet 8-bit, avec la qualité HD épurée style Ego, la voix

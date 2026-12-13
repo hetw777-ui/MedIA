@@ -86,6 +86,23 @@ def seed_skills(files: list[tuple[str, str, str, Path]]) -> None:
             )
 
 
+# Anciens noms affichés -> nouveaux noms. Seuls les skills intégrés gardant leur ancien nom sont renommés.
+RENAMED_SKILLS = {
+    "tiktok-ego-openai": ("TikTok Ego OpenAI", "Documentaire HD"),
+    "tiktok-ego-dimensions": ("TikTok Ego Dimensions", "Croquis Stickman"),
+}
+
+
+def rename_builtin_skills() -> None:
+    """Renomme les skills déjà enregistrés, sans toucher aux identifiants ni aux skills modifiés par l'utilisateur."""
+    with _lock, connect() as conn:
+        for skill_id, (old, new) in RENAMED_SKILLS.items():
+            conn.execute(
+                "UPDATE skills SET name = ? WHERE id = ? AND builtin = 1 AND name = ?",
+                (new, skill_id, old),
+            )
+
+
 def _frontmatter(raw: str, fallback: str) -> tuple[str, str]:
     name, description = fallback, ""
     if raw.startswith("---"):
