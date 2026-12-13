@@ -84,6 +84,7 @@ document.querySelectorAll(".agent").forEach((button) => {
     document.querySelectorAll(".agent").forEach((item) => item.classList.toggle("active", item === button));
     $("styles").hidden = state.agent !== "videos";
     $("music-fields").hidden = state.agent !== "music";
+    updateCompanyField();
     if (state.agent === "music") state.style = "music";
     if (state.agent === "entreprise") state.style = "entreprise";
     if (state.agent === "videos") state.style = document.querySelector(".chip.active").dataset.style;
@@ -98,6 +99,47 @@ document.querySelectorAll(".chip").forEach((button) => {
     document.querySelectorAll(".chip").forEach((item) => item.classList.toggle("active", item === button));
     fillSkills();
   });
+});
+
+const COMPANY_KEY = "media.companyUrl";
+
+function normalizeCompanyUrl(value) {
+  let text = (value || "").trim();
+  if (!text) return "";
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = "https://" + text;
+  const url = new URL(text);
+  if (!["http:", "https:"].includes(url.protocol) || !url.hostname.includes(".")) throw new Error("adresse");
+  return url.href;
+}
+
+function updateCompanyField() {
+  const on = state.agent === "entreprise";
+  $("company-row").hidden = !on;
+  const subject = $("subject");
+  subject.required = !on;
+  subject.placeholder = on ? "Sujet de la pub (facultatif si un lien est donné)…" : "Décris ton sujet…";
+  if (on && !$("company-url").value) {
+    const last = sessionStorage.getItem(COMPANY_KEY) || localStorage.getItem(COMPANY_KEY) || "";
+    if (last) $("company-url").value = last;
+  }
+}
+
+$("company-url").addEventListener("input", () => {
+  const value = $("company-url").value.trim();
+  const hint = $("company-hint");
+  if (!value) {
+    hint.textContent = "Le site sert de source : nom, services, ton, couleurs, logo. Sujet facultatif si un lien est donné.";
+    hint.classList.remove("bad");
+    return;
+  }
+  try {
+    normalizeCompanyUrl(value);
+    hint.textContent = "Adresse valide.";
+    hint.classList.remove("bad");
+  } catch (_error) {
+    hint.textContent = "Adresse invalide : exemple https://www.monentreprise.ch";
+    hint.classList.add("bad");
+  }
 });
 
 function fillSkills() {
@@ -228,6 +270,22 @@ $("composer").addEventListener("submit", async (event) => {
     form.set("agent", state.agent);
     form.set("style", state.style);
     form.set("subject", $("subject").value.trim());
+    if (state.agent === "entreprise") {
+      const raw = $("company-url").value.trim();
+      if (raw) {
+        let clean;
+        try {
+          clean = normalizeCompanyUrl(raw);
+        } catch (_error) {
+          throw new Error("Lien de l'entreprise invalide : exemple https://www.monentreprise.ch");
+        }
+        form.set("company_url", clean);
+        sessionStorage.setItem(COMPANY_KEY, clean);
+        localStorage.setItem(COMPANY_KEY, clean);
+      } else if (!$("subject").value.trim()) {
+        throw new Error("Indiquez un sujet ou le lien de l'entreprise.");
+      }
+    }
     form.set("skill_id", $("skill").value);
     form.set("duration", $("duration").value.trim());
     form.set("lyrics", $("lyrics").value);
@@ -318,6 +376,7 @@ function follow(jobId) {
 
 function showVideo(event) {
   state.videoId = event.video_id;
+  $("pub-caption").dataset.ready = "0";
   $("result").hidden = false;
   if ($("phone-empty")) $("phone-empty").hidden = true;
   const player = $("player");
@@ -459,6 +518,7 @@ async function loadTikTok() {
     ? "Compte TikTok connecté."
     : "Compte non connecté. La redirection OAuth revient sur cette adresse.";
   $("publish-box").hidden = !(config.tiktok_connected && state.videoId);
+  if (config.tiktok_connected && state.videoId) loadPublishDraft();
   if (config.tiktok_connected) {
     try {
       const creator = await api("/api/tiktok/creator");
@@ -480,9 +540,143 @@ async function loadTikTok() {
   }
 }
 
+const TITLE_LIMIT = 2200;
+const draft = { videoId: null, caption: "", tags: [], suggestions: [], timer: null, loading: false };
+
+function normTag(raw) {
+  const text = String(raw || "").normalize("NFC").trim().replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "").toLowerCase().slice(0, 30);
+  return text ? "#" + text : "";
+}
+
+function addTags(raw) {
+  const parts = String(raw || "").split(/[\s,]+/);
+  let added = false;
+  parts.forEach((part) => {
+    const tag = normTag(part);
+    if (tag && !draft.tags.includes(tag)) {
+      draft.tags.push(tag);
+      added = true;
+    }
+  });
+  if (added) {
+    draft.suggestions = draft.suggestions.filter((tag) => !draft.tags.includes(tag));
+    renderDraft(true);
+  }
+}
+
+function draftTitle() {
+  return [draft.caption.trim(), draft.tags.join(" ")].filter(Boolean).join(" ").trim();
+}
+
+function renderDraft(save) {
+  const box = $("pub-tags");
+  box.innerHTML = "";
+  draft.tags.forEach((tag) => {
+    const chip = document.createElement("span");
+    chip.className = "chip-tag";
+    chip.append(document.createTextNode(tag));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Retirer " + tag);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      draft.tags = draft.tags.filter((item) => item !== tag);
+      renderDraft(true);
+    });
+    chip.append(remove);
+    box.append(chip);
+  });
+  const suggest = $("pub-suggest");
+  suggest.innerHTML = "";
+  draft.suggestions.filter((tag) => !draft.tags.includes(tag)).forEach((tag) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip-tag";
+    chip.textContent = "+ " + tag;
+    chip.addEventListener("click", () => addTags(tag));
+    suggest.append(chip);
+  });
+  const length = draftTitle().length;
+  const count = $("pub-count");
+  count.textContent = length + " / " + TITLE_LIMIT + (length > TITLE_LIMIT ? " : trop long pour TikTok" : "");
+  count.classList.toggle("over", length > TITLE_LIMIT);
+  $("publish-direct").disabled = length > TITLE_LIMIT;
+  if (save) scheduleDraftSave();
+}
+
+function scheduleDraftSave() {
+  clearTimeout(draft.timer);
+  const videoId = draft.videoId;
+  draft.timer = setTimeout(async () => {
+    try {
+      const data = await api("/api/videos/" + videoId + "/publish-draft", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption: draft.caption, hashtags: draft.tags }),
+      });
+      if (videoId === draft.videoId) {
+        draft.suggestions = data.suggestions || draft.suggestions;
+        $("pub-draft-note").textContent = "Modifications enregistrées pour cette vidéo.";
+        renderDraft(false);
+      }
+    } catch (error) {
+      $("pub-draft-note").textContent = "Enregistrement impossible : " + error.message;
+    }
+  }, 700);
+}
+
+async function loadPublishDraft() {
+  if (!state.videoId || draft.loading || (draft.videoId === state.videoId && $("pub-caption").dataset.ready === "1")) return;
+  draft.loading = true;
+  const videoId = state.videoId;
+  $("pub-draft-note").textContent = "Préparation de la légende…";
+  try {
+    const data = await api("/api/videos/" + videoId + "/publish-draft");
+    if (videoId !== state.videoId) return;
+    draft.videoId = videoId;
+    draft.caption = data.caption || "";
+    draft.tags = data.hashtags || [];
+    draft.suggestions = data.suggestions || [];
+    $("pub-caption").value = draft.caption;
+    $("pub-caption").dataset.ready = "1";
+    const origin = { "modifiée": "Légende modifiée précédemment.", "génération": "Légende et hashtags produits à la génération.", grok: "Légende proposée par Grok.", local: "Légende proposée à partir du script." };
+    $("pub-draft-note").textContent = origin[data.source] || "";
+    renderDraft(false);
+  } catch (error) {
+    $("pub-draft-note").textContent = error.message;
+  } finally {
+    draft.loading = false;
+  }
+}
+
+$("pub-caption").addEventListener("input", () => {
+  draft.caption = $("pub-caption").value;
+  renderDraft(true);
+});
+$("pub-tag-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === "," || event.key === " ") {
+    event.preventDefault();
+    addTags($("pub-tag-input").value);
+    $("pub-tag-input").value = "";
+  } else if (event.key === "Backspace" && !$("pub-tag-input").value && draft.tags.length) {
+    draft.tags.pop();
+    renderDraft(true);
+  }
+});
+$("pub-tag-input").addEventListener("blur", () => {
+  if ($("pub-tag-input").value.trim()) {
+    addTags($("pub-tag-input").value);
+    $("pub-tag-input").value = "";
+  }
+});
+
 async function publish(mode) {
   if (!state.videoId) {
     $("publish-status").textContent = "Générez d'abord une vidéo.";
+    return;
+  }
+  if (draftTitle().length > TITLE_LIMIT && mode === "direct") {
+    $("publish-status").textContent = "Légende + hashtags dépassent " + TITLE_LIMIT + " caractères.";
     return;
   }
   $("publish-status").textContent = "Envoi…";
@@ -494,8 +688,8 @@ async function publish(mode) {
         mode,
         privacy: $("privacy").value,
         disable_comment: $("disable-comment").checked,
-        caption: $("caption").textContent,
-        hashtags: $("tags").textContent.split(/\s+/).filter(Boolean),
+        caption: draft.videoId === state.videoId ? draft.caption : $("caption").textContent,
+        hashtags: draft.videoId === state.videoId ? draft.tags : $("tags").textContent.split(/\s+/).filter(Boolean),
       }),
     });
     state.publishId = data.id;

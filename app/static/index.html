@@ -115,6 +115,12 @@
           </button>
         </form>
 
+        <div id="company-row" class="company-row" hidden>
+          <label for="company-url">Lien de l'entreprise</label>
+          <input id="company-url" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://www.monentreprise.ch (facultatif)" />
+          <p id="company-hint" class="muted tiny">Le site sert de source : nom, services, ton, couleurs, logo. Sujet facultatif si un lien est donné.</p>
+        </div>
+
         <div class="tools">
           <div id="styles" class="styles">
             <button type="button" class="chip active" data-style="ego">Documentaire HD</button>
@@ -229,6 +235,17 @@
         <div id="publish-box" class="editor" hidden>
           <h3>Envoyer la dernière vidéo</h3>
           <p id="creator-line" class="muted"></p>
+          <div id="cap-editor" class="cap-editor">
+            <label for="pub-caption">Légende</label>
+            <textarea id="pub-caption" rows="4" placeholder="Légende de la publication…"></textarea>
+            <label for="pub-tag-input">Hashtags</label>
+            <div id="pub-tags" class="chips" aria-live="polite"></div>
+            <input id="pub-tag-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ajouter un hashtag, puis Entrée" />
+            <p class="muted tiny">Suggestions (cliquer pour ajouter)</p>
+            <div id="pub-suggest" class="chips suggest"></div>
+            <p id="pub-count" class="muted tiny" aria-live="polite">0 / 2200</p>
+            <p id="pub-draft-note" class="muted tiny"></p>
+          </div>
           <label>Confidentialité <select id="privacy"></select></label>
           <label class="check"><input id="disable-comment" type="checkbox" /> Désactiver les commentaires</label>
           <div class="row">

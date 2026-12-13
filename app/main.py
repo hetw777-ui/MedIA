@@ -19,6 +19,9 @@ from app.auth import COOKIE, make_session, password_ok, request_ok
 from app.config import (
     APP_BASE_URL,
     DATA,
+    LLM_API_KEY,
+    LLM_BASE_URL,
+    LLM_MODEL,
     elevenlabs_keys,
     SKILLS_DIR,
     STATIC_DIR,
@@ -27,6 +30,11 @@ from app.config import (
     TIKTOK_CLIENT_SECRET,
     app_password,
     demo_mode,
+)
+from app.brand import UnsafeURL, normalize_url
+from app.captions import (
+    TITLE_LIMIT, build_title, grok_caption, load_brand as load_video_brand, local_caption,
+    normalize_tags, suggest_tags, title_length,
 )
 from app.db import (
     clear_tiktok_token,
@@ -40,9 +48,11 @@ from app.db import (
     pop_oauth_state,
     save_oauth_state,
     save_publish,
+    save_publish_draft,
     save_skill,
     save_tiktok_token,
     seed_skills,
+    update_video,
     rename_builtin_skills,
     clean_skill_texts,
     update_publish,
@@ -319,6 +329,7 @@ async def create_job(
     skill_id: str = Form(""),
     duration: str = Form(""),
     lyrics: str = Form(""),
+    company_url: str = Form(""),
     audio: UploadFile | None = File(None),
 ):
     if agent not in {"videos", "music", "entreprise"}:
@@ -330,8 +341,14 @@ async def create_job(
     if agent == "entreprise":
         style = "entreprise"
     subject = subject.strip()
-    if len(subject) < 3:
-        raise HTTPException(400, "Indiquez un sujet.")
+    company = ""
+    if agent == "entreprise" and company_url.strip():
+        try:
+            company = normalize_url(company_url)
+        except UnsafeURL as exc:
+            raise HTTPException(400, f"Lien de l'entreprise refusé : {exc}")
+    if len(subject) < 3 and not company:
+        raise HTTPException(400, "Indiquez un sujet ou le lien de l'entreprise.")
     hint = None
     if duration.strip():
         try:
@@ -367,6 +384,7 @@ async def create_job(
                 "skill_id": skill_id,
                 "duration": hint,
                 "lyrics": lyrics,
+                "company_url": company,
             }, audio_path)
         finally:
             RUNNING = False
@@ -531,6 +549,53 @@ async def tiktok_creator():
     }
 
 
+async def _draft(video_id: str) -> dict:
+    row = get_video(video_id)
+    if not row:
+        raise HTTPException(404, "Vidéo introuvable.")
+    brand = load_video_brand(DATA, video_id)
+    if row.get("publish_caption") is not None:
+        caption, tags, source = row["publish_caption"], normalize_tags(row.get("publish_hashtags") or []), "modifiée"
+    else:
+        caption, tags, source = (row.get("caption") or "").strip(), normalize_tags(row.get("hashtags") or []), "génération"
+        if not caption:
+            found = {}
+            if LLM_API_KEY:
+                found = await grok_caption(row, brand, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL)
+            if found:
+                caption, tags, source = found["caption"], found["hashtags"], "grok"
+            else:
+                caption, source = local_caption(row, brand), "local"
+            update_video(video_id, caption=caption, hashtags=tags)
+    title = build_title(caption, tags)
+    return {
+        "caption": caption, "hashtags": tags, "source": source, "limit": TITLE_LIMIT, "length": title_length(title),
+        "suggestions": suggest_tags(row, brand, exclude=tags),
+    }
+
+
+@app.get("/api/videos/{video_id}/publish-draft")
+async def publish_draft(video_id: str):
+    return await _draft(video_id)
+
+
+@app.put("/api/videos/{video_id}/publish-draft")
+async def save_draft(video_id: str, request: Request):
+    row = get_video(video_id)
+    if not row:
+        raise HTTPException(404, "Vidéo introuvable.")
+    body = await request.json()
+    caption = str(body.get("caption") or "").strip()[:4000]
+    tags = normalize_tags(body.get("hashtags") or [])
+    save_publish_draft(video_id, caption, tags)
+    title = build_title(caption, tags)
+    brand = load_video_brand(DATA, video_id)
+    return {
+        "caption": caption, "hashtags": tags, "limit": TITLE_LIMIT, "length": title_length(title),
+        "suggestions": suggest_tags(row, brand, exclude=tags),
+    }
+
+
 @app.post("/api/videos/{video_id}/publish")
 async def publish(video_id: str, request: Request):
     row = get_video(video_id)
@@ -551,12 +616,21 @@ async def publish(video_id: str, request: Request):
         creator = await client.creator_info(token)
         options = ((creator.get("data") or {}).get("privacy_level_options")) or []
         privacy, warning = resolve_privacy(body.get("privacy"), options, TIKTOK_APP_AUDITED)
-        caption = str(body.get("caption") or row.get("caption") or "")
-        tags = body.get("hashtags") or row.get("hashtags") or []
-        if tags:
-            caption = (caption + " " + " ".join(tags)).strip()
+        if "caption" in body or "hashtags" in body:
+            caption = str(body.get("caption") or "").strip()
+            tags = normalize_tags(body.get("hashtags") or [])
+            save_publish_draft(video_id, caption, tags)
+        elif row.get("publish_caption") is not None:
+            caption, tags = row["publish_caption"], normalize_tags(row.get("publish_hashtags") or [])
+        else:
+            caption, tags = str(row.get("caption") or ""), normalize_tags(row.get("hashtags") or [])
+        title = build_title(caption, tags)
+        if title_length(title) > TITLE_LIMIT:
+            raise HTTPException(
+                400, f"Légende + hashtags trop longs : {title_length(title)} / {TITLE_LIMIT} caractères. Raccourcissez la légende ou retirez des hashtags.",
+            )
         init = await client.init_direct(token, direct_init_body(
-            size, caption, privacy,
+            size, title, privacy,
             comment=not body.get("disable_comment", False),
             duet=not body.get("disable_duet", False),
             stitch=not body.get("disable_stitch", False),

@@ -309,6 +309,131 @@ def _kinetic(img: Image.Image, spans: list[dict], t: float, pal: dict) -> None:
     draw.ellipse([460, 1180, 620, 1340], outline=pal["gold"], width=int(6 + 4 * phase))
 
 
+# ---------------------------------------------------------------- vidéo de marque (agent Entreprise avec lien)
+
+END_CARD_SECONDS = 2.8
+_CAMERA_MOVES = {
+    # zoom début, zoom fin, décalage horizontal, décalage vertical (fraction de la marge)
+    "wide": (1.00, 1.10, -0.6, 0.0), "close": (1.18, 1.36, 0.0, -0.3), "top": (1.05, 1.16, 0.0, 0.8),
+    "medium": (1.04, 1.14, 0.5, 0.0), "low": (1.12, 1.02, 0.0, -0.8), "split": (1.08, 1.20, -0.4, 0.4),
+}
+
+
+def _brand_cache(spec: dict) -> dict:
+    cache = spec.setdefault("_cache", {})
+    if "brand" in cache:
+        return cache["brand"]
+    brand = spec["brand"]
+    pal = palette_of(spec["universe"])
+    data: dict = {"images": [], "logo": None}
+    for path in brand.get("images") or []:
+        try:
+            img = Image.open(path).convert("RGB")
+        except Exception:
+            continue
+        scale = max(W / img.width, H / img.height) * 1.4
+        data["images"].append(img.resize((max(W, int(img.width * scale)), max(H, int(img.height * scale))), Image.LANCZOS))
+    if brand.get("logo"):
+        try:
+            data["logo"] = Image.open(brand["logo"]).convert("RGBA")
+        except Exception:
+            data["logo"] = None
+    ys = np.linspace(0, 1, H)
+    alpha = np.interp(ys, [0, 0.12, 0.45, 0.62, 1], [0.55, 0.25, 0.15, 0.72, 0.9])
+    mask = Image.fromarray((np.repeat(alpha[:, None], W, axis=1) * 255).astype(np.uint8), "L")
+    data["shade"] = (Image.new("RGB", (W, H), pal["bg"]), mask)
+    data["card"] = _end_card(brand, pal, data["logo"])
+    cache["brand"] = data
+    return data
+
+
+def _end_card(brand: dict, pal: dict, logo) -> Image.Image:
+    card = _gradient([pal["bg"], pal["mid"], pal["bg"]])
+    draw = ImageDraw.Draw(card)
+    cy = 640
+    if logo is not None:
+        box = logo.copy()
+        box.thumbnail((620, 380))
+        plate = Image.new("RGBA", (box.width + 80, box.height + 80), (0, 0, 0, 0))
+        ImageDraw.Draw(plate).rounded_rectangle([0, 0, plate.width - 1, plate.height - 1], radius=44, fill=pal["ink"] + (255,))
+        plate.alpha_composite(box, (40, 40))
+        card.paste(plate.convert("RGB"), (W // 2 - plate.width // 2, cy - plate.height // 2), plate.getchannel("A"))
+        cy += plate.height // 2 + 90
+    else:
+        draw.rounded_rectangle([W // 2 - 90, cy - 90, W // 2 + 90, cy + 90], radius=40, outline=pal["accent"], width=10)
+        cy += 190
+    name = brand.get("name") or ""
+    face = font(84, True)
+    while face.size > 44 and draw.textlength(name, font=face) > 940:
+        face = font(face.size - 6, True)
+    draw.text((W / 2, cy), name, font=face, fill=pal["ink"], anchor="mm")
+    cy += 100
+    host = brand.get("host") or ""
+    pill = font(46, True)
+    width = int(draw.textlength(host, font=pill)) + 90
+    draw.rounded_rectangle([W / 2 - width / 2, cy - 42, W / 2 + width / 2, cy + 42], radius=42, fill=pal["accent"])
+    draw.text((W / 2, cy), host, font=pill, fill=pal["bg"], anchor="mm")
+    return card
+
+
+def _brand_background(spec: dict, shot: dict, local: float, t: float, data: dict) -> Image.Image:
+    pal = palette_of(spec["universe"])
+    images = data["images"]
+    if not images:
+        cache = spec.setdefault("_cache", {})
+        key = ("brand-plate", shot.get("camera"))
+        if key not in cache:
+            plate = _gradient([pal["bg"], pal["mid"], pal["bg"]])
+            _motif(ImageDraw.Draw(plate), "product", pal, shot.get("camera") or "wide", 0.4)
+            cache[key] = plate
+        return cache[key].copy()
+    index = int(shot.get("index", spec["shots"].index(shot) if shot in spec["shots"] else 0)) % len(images)
+    base = images[index]
+    z0, z1, dx, dy = _CAMERA_MOVES.get(shot.get("camera"), _CAMERA_MOVES["medium"])
+    zoom = z0 + (z1 - z0) * local
+    ww, wh = W * 1.4 / zoom, H * 1.4 / zoom
+    ww, wh = min(ww, base.width), min(wh, base.height)
+    mx, my = base.width - ww, base.height - wh
+    x0 = mx * (0.5 + 0.5 * dx * (local - 0.5) * 2 * 0.5 + 0.0)
+    y0 = my * (0.5 + 0.5 * dy * (local - 0.5) * 2 * 0.5 + 0.0)
+    x0 = min(max(0, x0), mx)
+    y0 = min(max(0, y0), my)
+    return base.crop((int(x0), int(y0), int(x0 + ww), int(y0 + wh))).resize((W, H), Image.BILINEAR)
+
+
+def _render_brand_frame(spec: dict, t: float, shot: dict, local: float) -> Image.Image:
+    data = _brand_cache(spec)
+    brand = spec["brand"]
+    pal = palette_of(spec["universe"])
+    img = _brand_background(spec, shot, local, t, data)
+    if data["images"]:
+        img.paste(data["shade"][0], (0, 0), data["shade"][1])
+    draw = ImageDraw.Draw(img)
+    # Bandeau de marque : nom, petit trait d'accent. Le logo reste pour la carte finale.
+    name = (brand.get("name") or "").upper()
+    face = font(40, True)
+    while face.size > 24 and draw.textlength(name, font=face) > 880:
+        face = font(face.size - 4, True)
+    draw.text((W / 2, 150), name, font=face, fill=pal["ink"], anchor="mm")
+    draw.rounded_rectangle([W / 2 - 60, 190, W / 2 + 60, 198], radius=4, fill=pal["accent"])
+    if brand.get("location"):
+        draw.text((W / 2, 238), brand["location"], font=font(28, False), fill=pal["accent2"], anchor="mm")
+    # Mot fort du plan, avec une barre d'accent qui se remplit.
+    headline = (shot.get("headline") or "").upper()
+    if headline and headline.strip() != name.strip():
+        hf = font(88, True)
+        while hf.size > 40 and draw.textlength(headline, font=hf) > 900:
+            hf = font(hf.size - 6, True)
+        y = 700 if shot.get("camera") in {"close", "medium"} else 560
+        draw.text((W / 2, y), headline, font=hf, fill=pal["ink"], anchor="mm")
+        draw.rounded_rectangle([W / 2 - 200, y + 70, W / 2 - 200 + 400 * min(1.0, local * 2.5), y + 80], radius=5, fill=pal["accent"])
+    start = float(spec["duration"]) - END_CARD_SECONDS
+    if t >= start:
+        alpha = min(1.0, (t - start) / 0.45)
+        img = Image.blend(img, data["card"], alpha)
+    return img
+
+
 def render_frame(spec: dict, t: float) -> Image.Image:
     style = spec["style"]
     shots = spec["shots"]
@@ -332,6 +457,12 @@ def render_frame(spec: dict, t: float) -> Image.Image:
         draw = ImageDraw.Draw(img)
         _motif(draw, "waves", palette_of(spec["universe"]), "drift", t)
         _kinetic(img, spans, t, palette_of(spec["universe"]))
+        return img
+    if style == "entreprise" and spec.get("brand"):
+        img = _render_brand_frame(spec, t, shot, local)
+        draw_subtitles(img, spans, t, style)
+        if LAST["sub_bottom"] > SUB_BOTTOM_LIMIT:
+            LAST["sub_bottom"] = SUB_BOTTOM_LIMIT
         return img
     key = (style, shot.get("camera"), shot.get("headline"), (spec.get("universe") or {}).get("motif"))
     cache = spec.setdefault("_cache", {})

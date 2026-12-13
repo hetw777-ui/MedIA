@@ -6,6 +6,9 @@ description: Mini-pub réaliste et illustrée pour une entreprise, envie d'achat
 
 Publicité courte pour une entreprise ou un produit nommé dans le sujet. Le ton donne envie d'acheter, sans inventer de prix ni de promesse chiffrée.
 
+## 0. Lien de l'entreprise (facultatif)
+Si l'utilisateur colle le site de l'entreprise, la vidéo s'en inspire entièrement : nom, activité, produits ou services, lieu, ton, couleurs et logo viennent de la fiche lue sur le site. Faits exacts uniquement : aucun prix, adresse, délai ni avis absent de la fiche. La dernière phrase donne le nom et le site. Le logo et l'adresse du site ferment la vidéo. Le sujet peut rester vide : la vidéo présente alors l'entreprise.
+
 ## 1. Script
 1. Accroche : une question dès la première seconde.
 2. Phrases courtes. Montrer le produit, l'ambiance, puis le nom à retenir.

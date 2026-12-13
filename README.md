@@ -141,3 +141,10 @@ Page **Skills** : chaque agent a ses textes (importés depuis `skills/`). Vous p
 - Sans clé ElevenLabs, la voix de démo est robotique (espeak) ou celle d'edge-tts si le réseau Microsoft répond.
 - Une vidéo de 40 secondes se calcule image par image : comptez un peu de temps sur un petit conteneur.
 - TikTok peut refuser une URI, un scope ou un niveau de confidentialité. Le message renvoyé par l'API est affiché en français quand le code est connu.
+
+
+## Lien de l'entreprise (agent Entreprise)
+Le champ « Lien de l'entreprise » lit le site (adresses publiques seulement, 10 s, 1,5 Mo, redirections revérifiées) et en tire nom, activité, services, prix affichés, contact, lieu, ton, logo, images et couleurs. Si le site est vide ou illisible, Grok (web_search) complète quand LLM_API_KEY est définie. La fiche apparaît dans le panneau de réflexion, nourrit le script, la palette, la carte finale (logo + adresse), la légende et les hashtags.
+
+## Publication TikTok
+Le panneau « Publier » propose une légende modifiable et des hashtags (chips, ajout libre, suggestions). Le titre envoyé à TikTok est la légende suivie des hashtags, limité à 2200 caractères. Les modifications sont enregistrées par vidéo.

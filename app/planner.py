@@ -136,12 +136,32 @@ def _sentences_from_subject(subject: str, agent: str, fact: str) -> list[dict]:
     return [{"display_text": line, "tts_text": line} for line in lines]
 
 
-def demo_plan(subject: str, agent: str, style: str, fact: str, duration_hint: float | None) -> dict:
+def _brand_sentences(brand: dict) -> list[dict]:
+    """Mode démo : script factuel à partir de la fiche, sans prix ni promesse inventés."""
+    name = brand["name"]
+    host = brand.get("host") or ""
+    lines = [f"Et si {name} réglait ça pour vous ?"]
+    if brand.get("tagline"):
+        lines.append(f"{name} : {brand['tagline'].rstrip('.')}.")
+    elif brand.get("description"):
+        first = re.split(r"(?<=[.!?])\s+", brand["description"])[0]
+        lines.append(first if len(first) < 180 else first[:170].rsplit(" ", 1)[0] + ".")
+    offers = [o for o in brand.get("offerings") or [] if len(o) < 50][:3]
+    if offers:
+        lines.append("Au programme : " + ", ".join(o.lower() for o in offers) + ".")
+    if brand.get("location"):
+        lines.append(f"Basé à {brand['location']}.")
+    items = [{"display_text": line, "tts_text": line} for line in lines]
+    items.append({"display_text": f"Retrouvez {name} sur {host}.", "tts_text": f"Retrouvez {name} sur {host.replace('.', ' point ')}."})
+    return items
+
+
+def demo_plan(subject: str, agent: str, style: str, fact: str, duration_hint: float | None, brand: dict | None = None) -> dict:
     theme = detect_theme(subject, agent)
-    sentences = _sentences_from_subject(subject, agent, fact)
+    sentences = _brand_sentences(brand) if brand and brand.get("ok") else _sentences_from_subject(subject, agent, fact)
     caption = _caption(subject, agent)
     hashtags = _hashtags(subject, agent)
-    return {
+    plan = {
         "sentences": sentences,
         "universe": {"name": theme["name"], "motif": theme["motif"], "palette": theme["palette"], "hero": subject[:28]},
         "caption": caption,
@@ -149,6 +169,11 @@ def demo_plan(subject: str, agent: str, style: str, fact: str, duration_hint: fl
         "duration_hint": duration_hint,
         "demo": True,
     }
+    if brand and brand.get("ok"):
+        from app.brand import apply_brand_to_plan
+
+        plan = apply_brand_to_plan(plan, brand)
+    return plan
 
 
 def demo_sections(subject: str, agent: str, style: str, fact: str, plan: dict) -> list[tuple[str, str]]:
@@ -175,6 +200,8 @@ def demo_sections(subject: str, agent: str, style: str, fact: str, plan: dict) -
 
 def _caption(subject: str, agent: str) -> str:
     title = (subject or "").strip()
+    if agent == "entreprise" and re.match(r"(Présenter|Présentation de) ", title):
+        return "Le détail qui rassure. Retrouvez toutes les infos sur le site."
     if agent == "entreprise":
         return f"{title} — le détail qui donne envie. Dis-moi si tu testes."
     if agent == "music":
@@ -188,7 +215,7 @@ def _hashtags(subject: str, agent: str) -> list[str]:
         base = ["#musique", "#fyp", "#nouveaute"]
     elif agent == "entreprise":
         base = ["#pub", "#fyp", "#decouverte"]
-    skip = {"pourquoi", "comment", "est", "dans", "avec", "pour", "cette", "votre"}
+    skip = {"pourquoi", "comment", "est", "dans", "avec", "pour", "cette", "votre", "présenter", "presenter", "présentation", "presentation"}
     words = re.findall(r"[A-Za-zÀ-ÿ]{4,}", subject or "")
     token = next((word for word in words if word.lower() not in skip), "")
     if token:
@@ -196,7 +223,19 @@ def _hashtags(subject: str, agent: str) -> list[str]:
     return base[:6]
 
 
-def _system_prompt(skill_body: str, agent: str, style: str) -> str:
+BRAND_RULES = """
+Fiche entreprise (agent entreprise avec lien) :
+- La vidéo présente CETTE entreprise, entièrement inspirée de sa fiche : son nom, son activité, ses produits ou services, son lieu, son ton.
+- Faits exacts uniquement. N'invente ni prix, ni adresse, ni délai, ni promesse, ni avis client, ni chiffre absent de la fiche. S'il n'y a pas de prix dans la fiche, n'en cite aucun.
+- La première phrase est une question liée à leur métier ou au besoin du client.
+- La dernière phrase cite le nom de l'entreprise et son site (tts_text : le site se lit « nom point extension », par exemple « exemple point ch »).
+- La légende contient le nom de l'entreprise et son lieu. Les hashtags incluent le nom de l'entreprise et le lieu.
+- Reprends le ton indiqué dans la fiche (tutoiement ou vouvoiement compris).
+"""
+
+
+def _system_prompt(skill_body: str, agent: str, style: str, brand: dict | None = None) -> str:
+    extra = BRAND_RULES if brand and brand.get("ok") else ""
     return f"""Tu es l'agent TikTok « {agent} », style « {style} ». Tu suis le skill ci-dessous, qui est la version actuelle modifiée par l'utilisateur.
 
 {skill_body}
@@ -206,14 +245,14 @@ Contraintes du studio, non négociables :
 - La première phrase est une question, dite dès la première seconde.
 - Phrases courtes. Pas de chiffre inventé : si un fait n'est pas dans les sources, ne le crée pas.
 - display_text garde les accents et l'écriture lisible (GTA 6). tts_text peut être identique : le serveur normalise les sigles.
-- Pour la musique : pas de personnage, pas de voix-off, une seule phrase qui est le titre.
+- Pour la musique : pas de personnage, pas de voix-off, une seule phrase qui est le titre.{extra}
 - Réponds d'abord avec ta réflexion, titres exacts sur leur ligne : ## Analyse, ## Faits, ## Script, ## Univers.
 - Puis une ligne seule ---JSON--- et un objet JSON sans markdown, de la forme :
 {{"sentences":[{{"display_text":"...","tts_text":"..."}}],"universe":{{"name":"...","motif":"skyline|lab|space|sport|food|dossier|chart|nature|waves|abstract|product","palette":{{"bg":"#112233","mid":"#223344","accent":"#445566","accent2":"#778899","ink":"#f4f4f4","gold":"#ffcc66"}}}},"caption":"...","hashtags":["#tag"]}}
 """
 
 
-async def llm_plan(subject: str, agent: str, style: str, skill_body: str, fact: str, duration_hint: float | None, on_token) -> tuple[dict, str]:
+async def llm_plan(subject: str, agent: str, style: str, skill_body: str, fact: str, duration_hint: float | None, on_token, brand: dict | None = None) -> tuple[dict, str]:
     duration_note = f"{int(duration_hint)} secondes" if duration_hint else "selon le skill (35 à 45 s, ou 61 à 65 s si le sujet mérite la minute)"
     user = (
         f"Sujet : {subject}\n"
@@ -221,7 +260,18 @@ async def llm_plan(subject: str, agent: str, style: str, skill_body: str, fact: 
         f"Agent : {agent}\nStyle : {style}\n\n"
         f"Faits vérifiés (ne pas inventer au-delà) :\n{fact or 'Aucun fait externe.'}"
     )
-    raw = await _stream_chat(_system_prompt(skill_body, agent, style), user, on_token)
+    if brand and brand.get("ok"):
+        from app.brand import brand_summary
+
+        topic = subject or "Présenter l'entreprise"
+        user = (
+            f"Sujet : {topic}\n"
+            f"Durée souhaitée : {duration_note}\n"
+            f"Agent : {agent}\nStyle : {style}\n\n"
+            f"FICHE ENTREPRISE (source : son site, faits vérifiés, ne rien inventer au-delà) :\n{brand_summary(brand)}\n"
+            f"Nom exact à dire : {brand['name']}. Site : {brand.get('host')}."
+        )
+    raw = await _stream_chat(_system_prompt(skill_body, agent, style, brand), user, on_token)
     plan = _extract_json(raw)
     sentences = plan.get("sentences") or []
     cleaned = []
@@ -250,14 +300,19 @@ async def llm_plan(subject: str, agent: str, style: str, skill_body: str, fact: 
     hashtags = plan.get("hashtags") or _hashtags(subject, agent)
     if isinstance(hashtags, str):
         hashtags = re.findall(r"#\w+", hashtags, flags=re.UNICODE)
-    return {
+    result = {
         "sentences": cleaned,
         "universe": universe,
         "caption": str(plan.get("caption") or _caption(subject, agent)),
         "hashtags": [h if str(h).startswith("#") else f"#{h}" for h in hashtags][:8],
         "duration_hint": duration_hint,
         "demo": False,
-    }, raw
+    }
+    if brand and brand.get("ok"):
+        from app.brand import apply_brand_to_plan
+
+        result = apply_brand_to_plan(result, brand)
+    return result, raw
 
 
 def _extract_json(raw: str) -> dict:

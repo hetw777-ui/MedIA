@@ -6,8 +6,13 @@ import asyncio
 import logging
 from pathlib import Path
 
+import json
+
 from app.align import align_words
-from app.config import DATA, demo_delay_s, demo_mode
+from app.brand import (
+    UnsafeURL, brand_summary, build_brand, download_assets, grok_brand_search, merge_search,
+)
+from app.config import DATA, LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, demo_delay_s, demo_mode
 from app.db import create_video, get_skill, update_video
 from app.normalize import normalize_tts
 from app.planner import demo_plan, demo_sections, llm_plan
@@ -62,6 +67,11 @@ async def run_job(job: Job, payload: dict, audio_path: Path | None) -> None:
     agent = payload["agent"]
     style = payload["style"]
     subject = payload["subject"].strip()
+    if not subject and payload.get("company_url"):
+        from urllib.parse import urlparse
+
+        subject = "Présentation de " + (urlparse(payload["company_url"]).hostname or "l'entreprise")
+        payload["subject"] = subject
     skill = get_skill(payload["skill_id"]) if payload.get("skill_id") else None
     demo = demo_mode()
     video_id = create_video(agent, style, skill["id"] if skill else None, subject, demo)
@@ -77,6 +87,49 @@ async def run_job(job: Job, payload: dict, audio_path: Path | None) -> None:
         await emit(job, {"type": "error", "message": str(exc)[:500]})
 
 
+async def load_brand(job: Job, company_url: str, work: Path) -> dict:
+    """Lit le site, complète par Grok si le site est vide ou illisible, montre la fiche dans le panneau."""
+    async def status(text: str) -> None:
+        await emit(job, {"type": "token", "step": "recherche", "text": text + "\n"})
+
+    await status(f"Lecture du site de l'entreprise : {company_url}")
+    try:
+        brand = await build_brand(company_url, on_status=status)
+    except UnsafeURL as exc:
+        await status(f"Adresse refusée : {exc}")
+        return {"ok": False, "url": company_url, "notes": [str(exc)]}
+    thin = (not brand.get("ok")) or brand.get("spa") or (brand.get("text_chars", 0) < 300 and not brand.get("offerings"))
+    if thin:
+        if brand.get("notes"):
+            await status("Limite : " + " ".join(brand["notes"]))
+        if LLM_API_KEY:
+            await status("Le site donne peu d'informations : recherche web Grok pour compléter.")
+            try:
+                found = await asyncio.wait_for(grok_brand_search(company_url, brand.get("host") or "", LLM_BASE_URL, LLM_API_KEY, LLM_MODEL), 100)
+                if found:
+                    brand.setdefault("url", company_url)
+                    brand = merge_search(brand, found)
+                else:
+                    await status("La recherche web n'a rien trouvé de fiable sur cette entreprise.")
+            except Exception as exc:
+                log.info("repli grok marque: %s", exc)
+                await status(f"Recherche web indisponible ({type(exc).__name__}).")
+        else:
+            await status("Pas de clé LLM : pas de recherche web de repli.")
+    if brand.get("ok"):
+        try:
+            brand["assets"] = await download_assets(brand, work / "brand")
+        except Exception as exc:
+            log.info("images de marque ignorées: %s", exc)
+            brand["assets"] = {"logo": "", "images": []}
+        await status("")
+        await _stream_text(job, "recherche", "FICHE ENTREPRISE\n" + brand_summary(brand))
+        (work / "brand.json").write_text(json.dumps({k: v for k, v in brand.items() if k != "lines"}, ensure_ascii=False, indent=1), encoding="utf-8")
+    else:
+        await status("Aucune fiche exploitable : la vidéo sera faite à partir du sujet seul.")
+    return brand
+
+
 async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, demo: bool) -> None:
     agent = payload["agent"]
     style = payload["style"]
@@ -86,11 +139,20 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
 
     await emit(job, {"type": "step", "step": "analyse", "status": "running"})
     await emit(job, {"type": "step", "step": "recherche", "status": "running"})
-    fact = await search_facts(subject)
+    brand: dict | None = None
+    company_url = payload.get("company_url") if agent == "entreprise" else ""
+    if company_url:
+        brand = await load_brand(job, company_url, work)
+        if brand.get("ok") and payload.get("subject_auto", True) and subject.startswith("Présentation de "):
+            subject = f"Présenter {brand['name']}"
+            update_video(video_id, subject=subject)
+        fact = brand_summary(brand) if brand.get("ok") else ""
+    else:
+        fact = await search_facts(subject)
     await emit(job, {"type": "step", "step": "recherche", "status": "done"})
 
     if demo:
-        plan = demo_plan(subject, agent, style, fact, hint)
+        plan = demo_plan(subject, agent, style, fact, hint, brand)
         for step, text in demo_sections(subject, agent, style, fact, plan):
             await emit(job, {"type": "step", "step": step, "status": "running"})
             await _stream_text(job, step, text)
@@ -115,11 +177,19 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
             await emit(job, {"type": "token", "step": step_name, "text": delta})
 
         await emit(job, {"type": "step", "step": "analyse", "status": "running"})
-        plan, _raw = await llm_plan(subject, agent, style, (skill or {}).get("body") or "", fact, hint, on_token)
+        plan, _raw = await llm_plan(subject, agent, style, (skill or {}).get("body") or "", fact, hint, on_token, brand)
         for sid in ("analyse", "recherche", "script", "univers"):
             await emit(job, {"type": "step", "step": sid, "status": "done"})
 
     sentences = plan["sentences"]
+    if brand and brand.get("ok"):
+        last = sentences[-1]["display_text"].lower() if sentences else ""
+        if brand["name"].lower() not in last and (brand.get("host") or "").lower() not in last:
+            host = brand.get("host") or ""
+            sentences = list(sentences) + [{
+                "display_text": f"Retrouvez {brand['name']} sur {host}.",
+                "tts_text": f"Retrouvez {brand['name']} sur {host.replace('.', ' point ')}.",
+            }]
     if agent == "music" and lyrics:
         sentences = [{"display_text": line.strip(), "tts_text": line.strip()} for line in lyrics.splitlines() if line.strip()]
     elif agent != "music":
@@ -181,6 +251,13 @@ async def _produce(job, payload, audio_path, work: Path, video_id: str, skill, d
         "shots": shots,
         "spans": spans,
     }
+    if brand and brand.get("ok") and agent == "entreprise":
+        assets = brand.get("assets") or {}
+        spec["brand"] = {
+            "name": brand["name"], "host": brand.get("host") or "", "tagline": brand.get("tagline") or "",
+            "location": brand.get("location") or "", "logo": assets.get("logo") or "", "images": assets.get("images") or [],
+            "offerings": brand.get("offerings") or [],
+        }
     out = work / "video.mp4"
 
     def progress(frac: float) -> None:

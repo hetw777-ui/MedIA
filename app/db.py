@@ -69,6 +69,12 @@ def init_db() -> None:
             );
             """
         )
+        # Légende et hashtags modifiés pour la publication (NULL = jamais modifiés).
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(videos)").fetchall()}
+        if "publish_caption" not in columns:
+            conn.execute("ALTER TABLE videos ADD COLUMN publish_caption TEXT")
+        if "publish_hashtags" not in columns:
+            conn.execute("ALTER TABLE videos ADD COLUMN publish_hashtags TEXT")
 
 
 def seed_skills(files: list[tuple[str, str, str, Path]]) -> None:
@@ -204,6 +210,14 @@ def update_video(video_id: str, **fields) -> None:
         conn.execute(f"UPDATE videos SET {keys} WHERE id = ?", (*fields.values(), video_id))
 
 
+def save_publish_draft(video_id: str, caption: str, hashtags: list[str]) -> None:
+    with _lock, connect() as conn:
+        conn.execute(
+            "UPDATE videos SET publish_caption = ?, publish_hashtags = ? WHERE id = ?",
+            (caption, json.dumps(hashtags, ensure_ascii=False), video_id),
+        )
+
+
 def get_video(video_id: str) -> dict | None:
     with connect() as conn:
         row = conn.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()
@@ -214,6 +228,11 @@ def get_video(video_id: str) -> dict | None:
         data["hashtags"] = json.loads(data.get("hashtags") or "[]")
     except json.JSONDecodeError:
         data["hashtags"] = []
+    if data.get("publish_hashtags") is not None:
+        try:
+            data["publish_hashtags"] = json.loads(data["publish_hashtags"] or "[]")
+        except json.JSONDecodeError:
+            data["publish_hashtags"] = []
     return data
 
 
