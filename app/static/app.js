@@ -531,6 +531,8 @@ const VOICE_LABEL = {
   quota: "Quota épuisé",
   rate: "Trop de requêtes",
   unknown: "Voix non vérifiée",
+  refused: "Ajout de la voix bibliothèque refusé",
+  missing: "Voix introuvable dans la bibliothèque",
 };
 
 async function loadCredits() {
@@ -575,7 +577,7 @@ async function loadAccounts() {
       const credits = account.remaining_characters == null
         ? (account.detail || "Crédits non communiqués par l'API.")
         : `${account.remaining_characters.toLocaleString("fr-CH")} caractères restants` + (account.character_limit ? ` sur ${account.character_limit.toLocaleString("fr-CH")}` : "");
-      const voice = VOICE_LABEL[account.voice] || account.detail || "";
+      const voice = [VOICE_LABEL[account.voice] || "", account.detail || ""].filter(Boolean).join(" — ");
       article.innerHTML = `<strong>Compte ${account.index}</strong><p class="muted">${credits}</p><p class="muted">${voice}</p>`;
       box.appendChild(article);
     });

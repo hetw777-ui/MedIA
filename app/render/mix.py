@@ -230,19 +230,19 @@ def loudnorm_file(src: Path, dst: Path) -> None:
             "linear=true"
         )
         proc = subprocess.run(
-            ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-af", af, str(dst)],
+            ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-af", af, "-ar", str(SR), "-ac", "2", str(dst)],
             capture_output=True, text=True,
         )
         if proc.returncode != 0 or not dst.exists():
             subprocess.run(
                 ["ffmpeg", "-y", "-v", "error", "-i", str(src),
-                 "-af", "loudnorm=I=-15:TP=-2:LRA=11", str(dst)],
+                 "-af", "loudnorm=I=-15:TP=-2:LRA=11", "-ar", str(SR), "-ac", "2", str(dst)],
                 check=True,
             )
     else:
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(src),
-             "-af", "loudnorm=I=-15:TP=-2:LRA=11", str(dst)],
+             "-af", "loudnorm=I=-15:TP=-2:LRA=11", "-ar", str(SR), "-ac", "2", str(dst)],
             check=True,
         )
     samples, _ = read_wav(dst)

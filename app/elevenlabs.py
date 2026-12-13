@@ -18,7 +18,12 @@ log = logging.getLogger("studio.elevenlabs")
 
 API = "https://api.elevenlabs.io"
 ADRIAN_NAME = "Adrian Laurent"
-FAILOVER = {"invalid", "quota", "rate"}
+ADRIAN_LIBRARY_NAME = "Adrian Laurent - Documentary Narrator"
+FAILOVER = {"invalid", "quota", "rate", "refused", "missing"}
+
+
+class VoiceRefused(RuntimeError):
+    """ElevenLabs a répondu, mais refuse d'ajouter ou d'utiliser la voix bibliothèque."""
 
 Request = Callable[..., Awaitable[tuple[int, Any, bytes | None]]]
 
@@ -44,7 +49,8 @@ def voice_note(index: int, skipped: list[tuple[int, str]]) -> str:
         "invalid": "clé refusée",
         "quota": "quota épuisé",
         "rate": "trop de requêtes",
-        "missing": "voix indisponible sur ce compte",
+        "missing": "voix introuvable dans la bibliothèque",
+        "refused": "ajout de la voix refusé",
     }
     note = f"ElevenLabs, compte {index}, une seule génération, voix Adrian Laurent."
     if skipped:
@@ -76,47 +82,93 @@ def _owner_id(voice: dict) -> str:
     return str(voice.get("public_owner_id") or voice.get("public_user_id") or "")
 
 
-async def ensure_library_voice(key: str, request: Request, voice_id: str = ELEVENLABS_VOICE_ID) -> str:
-    """ready, added, missing, ou un motif de bascule (invalid, quota, rate)."""
+def api_error_message(body: Any) -> str:
+    if isinstance(body, dict):
+        detail = body.get("detail")
+        if isinstance(detail, dict):
+            message = detail.get("message") or detail.get("status")
+            if message:
+                return str(message)
+        if isinstance(detail, str) and detail.strip():
+            return detail.strip()
+        if body.get("message"):
+            return str(body["message"])
+    text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    return text.replace("\n", " ")[:400]
+
+
+def _voice_missing(status: int, body: Any) -> bool:
+    if status in {400, 404}:
+        low = api_error_message(body).lower()
+        if any(token in low for token in ("voice", "not found", "not_found", "unknown", "invalid")):
+            return True
+        if status == 404:
+            return True
+    return False
+
+
+async def ensure_library_voice(key: str, request: Request, voice_id: str = ELEVENLABS_VOICE_ID) -> tuple[str, str]:
+    """(état, message). état : ready, added, missing, refused, invalid, quota, rate."""
     status, body, _audio = await request("GET", f"/v1/voices/{voice_id}", key)
     if status == 200:
-        return "ready"
+        return "ready", ""
     kind = classify_failure(status, body)
-    if should_failover(kind):
-        return kind
+    if kind in {"invalid", "quota", "rate"}:
+        return kind, api_error_message(body)
+    return await _add_shared_voice(key, request, voice_id)
+
+
+async def _add_shared_voice(key: str, request: Request, voice_id: str = ELEVENLABS_VOICE_ID) -> tuple[str, str]:
     status, body, _audio = await request(
         "GET", "/v1/shared-voices", key, params={"search": ADRIAN_NAME, "page_size": 30},
     )
     kind = classify_failure(status, body)
-    if status >= 300 and should_failover(kind):
-        return kind
+    if status >= 300 and kind in {"invalid", "quota", "rate"}:
+        return kind, api_error_message(body)
     voices = body.get("voices") if isinstance(body, dict) else None
     exact = next((voice for voice in voices or [] if voice.get("voice_id") == voice_id), None)
-    named = next((voice for voice in voices or [] if str(voice.get("name") or "").lower() == ADRIAN_NAME.lower()), None)
+    named = next(
+        (voice for voice in voices or [] if ADRIAN_NAME.lower() in str(voice.get("name") or "").lower()),
+        None,
+    )
     match = exact or named
-    if not match or not _owner_id(match):
-        return "missing"
+    owner = _owner_id(match) if match else ""
+    found_id = str(match.get("voice_id")) if match and match.get("voice_id") else ""
+    if not owner or not found_id:
+        message = "Voix Adrian Laurent introuvable dans la bibliothèque partagée."
+        log.warning("voix bibliothèque: %s", message)
+        return "missing", message
     status, body, _audio = await request(
         "POST",
-        f"/v1/voices/add/{_owner_id(match)}/{match.get('voice_id')}",
+        f"/v1/voices/add/{owner}/{found_id}",
         key,
-        json={"new_name": ADRIAN_NAME},
+        json={"new_name": ADRIAN_LIBRARY_NAME},
     )
     if status < 300:
-        return "added"
-    low = json.dumps(body, ensure_ascii=False).lower()
+        return "added", ""
+    message = api_error_message(body)
+    low = message.lower()
     if "already" in low or "exists" in low:
-        return "ready"
+        return "ready", ""
     kind = classify_failure(status, body)
-    if should_failover(kind):
-        return kind
-    return "missing"
+    if kind in {"invalid", "quota", "rate"}:
+        return kind, message
+    log.warning("ElevenLabs refuse d'ajouter la voix bibliothèque (%s): %s", status, message)
+    return "refused", message
 
 
-async def _http(method: str, path: str, key: str, json_body: dict | None = None, params: dict | None = None) -> tuple[int, Any, bytes | None]:
+async def _http(
+    method: str,
+    path: str,
+    key: str,
+    json_body: dict | None = None,
+    params: dict | None = None,
+    json: dict | None = None,
+) -> tuple[int, Any, bytes | None]:
+    payload = json_body if json_body is not None else json
     async with httpx.AsyncClient(timeout=45) as client:
         response = await client.request(
-            method, API + path, headers={"xi-api-key": key}, json=json_body, params=params,
+            method, API + path, headers={"xi-api-key": key}, json=payload, params=params,
         )
     if "audio" in response.headers.get("content-type", "") or path.startswith("/v1/text-to-speech"):
         try:
@@ -130,34 +182,69 @@ async def _http(method: str, path: str, key: str, json_body: dict | None = None,
         return response.status_code, response.text[:300], None
 
 
+async def _tts(key: str, text: str) -> tuple[int, Any, bytes | None]:
+    return await _http(
+        "POST",
+        f"/v1/text-to-speech/{ELEVENLABS_VOICE_ID}",
+        key,
+        json_body={
+            "text": text,
+            "model_id": ELEVENLABS_MODEL,
+            "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.05, "use_speaker_boost": True},
+        },
+    )
+
+
 async def synthesize_elevenlabs(text: str) -> tuple[bytes, int, list[tuple[int, str]]]:
     keys = elevenlabs_keys()
     if not keys:
         raise RuntimeError("aucune clé")
 
     async def speak(key: str) -> tuple[bool, str | None]:
-        state = await ensure_library_voice(key, _http)
-        if state in FAILOVER or state == "missing":
-            return False, state
-        status, body, audio = await _http(
-            "POST",
-            f"/v1/text-to-speech/{ELEVENLABS_VOICE_ID}",
-            key,
-            json_body={
-                "text": text,
-                "model_id": ELEVENLABS_MODEL,
-                "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.05, "use_speaker_boost": True},
-            },
-        )
+        get_status, get_body, _audio = await _http("GET", f"/v1/voices/{ELEVENLABS_VOICE_ID}", key)
+        get_kind = classify_failure(get_status, get_body)
+        if get_status != 200 and get_kind in {"invalid", "quota", "rate"}:
+            return False, get_kind
+        if get_status != 200:
+            # La voix bibliothèque répond souvent 400 tant qu'elle n'est pas dans « Mes voix »,
+            # mais l'identifiant peut quand même servir à la synthèse.
+            status, body, audio = await _tts(key, text)
+            if status < 300 and audio:
+                speak.audio = audio  # type: ignore[attr-defined]
+                return True, None
+            state, detail = await _add_shared_voice(key, _http)
+            if state in {"invalid", "quota", "rate", "missing"}:
+                speak.details.append(detail)
+                return False, state
+            if state == "refused":
+                speak.refused = True
+                speak.details.append(detail)
+                return False, "refused"
+        status, body, audio = await _tts(key, text)
         if status < 300 and audio:
             speak.audio = audio  # type: ignore[attr-defined]
             return True, None
-        return False, classify_failure(status, body)
+        kind = classify_failure(status, body)
+        speak.details.append(api_error_message(body))
+        if kind in {"invalid", "quota", "rate"} or _voice_missing(status, body):
+            return False, kind if kind in {"invalid", "quota", "rate"} else "missing"
+        return False, "refused"
 
     speak.audio = b""  # type: ignore[attr-defined]
-    index, skipped = await speak_with_failover(keys, speak)
+    speak.details = []  # type: ignore[attr-defined]
+    speak.refused = False  # type: ignore[attr-defined]
+    try:
+        index, skipped = await speak_with_failover(keys, speak)
+    except RuntimeError as exc:
+        if speak.refused:
+            details = [item for item in speak.details if item]
+            raise VoiceRefused("ElevenLabs a refusé la voix bibliothèque : " + " | ".join(details)) from exc
+        raise
     audio = getattr(speak, "audio", b"")
     if not audio:
+        details = [item for item in getattr(speak, "details", []) if item]
+        if details:
+            raise VoiceRefused("ElevenLabs a refusé la voix bibliothèque : " + " | ".join(details))
         raise RuntimeError("génération vide")
     return audio, index, skipped
 
@@ -182,9 +269,14 @@ async def list_account_credits() -> list[dict]:
         if isinstance(used, int) and isinstance(limit, int):
             row["remaining_characters"] = max(0, limit - used)
         try:
-            row["voice"] = await ensure_library_voice(key, _http)
-        except Exception:
-            log.info("voix compte %s non vérifiée", index)
+            state, detail = await ensure_library_voice(key, _http)
+            row["voice"] = state
+            if detail:
+                row["detail"] = detail
+                log.warning("voix compte %s : %s — %s", index, state, detail)
+        except Exception as exc:
+            log.warning("voix compte %s non vérifiée : %s", index, exc)
             row["voice"] = "unknown"
+            row["detail"] = str(exc)[:400]
         rows.append(row)
     return rows

@@ -368,19 +368,26 @@ def render_video(spec: dict, audio_wav: Path, out_mp4: Path, stills_dir: Path, p
     frames = max(1, int(round(duration * FPS)))
     stills_dir.mkdir(parents=True, exist_ok=True)
     log_path = out_mp4.with_suffix(".ffmpeg.log")
+    preset = RENDER_PRESET or "veryfast"
+    # threads=2 et un lookahead court : sur le plan Railway (~512 Mo) libx264
+    # en très large 1080×1920 se fait tuer, et le pipe casse sans message.
     cmd = [
-        "ffmpeg", "-y", "-loglevel", "error",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-threads", "2",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "pipe:0",
         "-i", str(audio_wav),
         "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", RENDER_PRESET or "veryfast", "-crf", "20",
+        "-c:v", "libx264", "-preset", preset, "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", str(FPS),
+        "-x264-params", "threads=2:lookahead-threads=1:sync-lookahead=0:sliced-threads=0",
         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
-        "-movflags", "+faststart", "-shortest",
+        "-t", f"{duration:.3f}",
+        "-movflags", "+faststart",
         str(out_mp4),
     ]
+    broken = False
     with log_path.open("wb") as err:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=err)
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err)
         assert proc.stdin is not None
         still_targets = _still_times(spec["shots"], duration)
         saved: list[Path] = []
@@ -390,7 +397,13 @@ def render_video(spec: dict, audio_wav: Path, out_mp4: Path, stills_dir: Path, p
                 frame = render_frame(spec, t)
                 if frame.size != (W, H):
                     frame = frame.resize((W, H), Image.NEAREST if spec["style"] == "8bit" else Image.BILINEAR)
-                proc.stdin.write(frame.tobytes())
+                if frame.mode != "RGB":
+                    frame = frame.convert("RGB")
+                try:
+                    proc.stdin.write(frame.tobytes())
+                except BrokenPipeError:
+                    broken = True
+                    break
                 for order, moment in enumerate(still_targets):
                     if abs(t - moment) < (0.5 / FPS) and len(saved) <= order:
                         path = stills_dir / f"still_{order}.jpg"
@@ -399,11 +412,19 @@ def render_video(spec: dict, audio_wav: Path, out_mp4: Path, stills_dir: Path, p
                 if progress and index % 12 == 0:
                     progress(index / frames)
         finally:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                broken = True
             code = proc.wait()
-        if code != 0:
-            detail = log_path.read_text(encoding="utf-8", errors="replace")[-500:]
-            raise RuntimeError(f"ffmpeg a échoué ({code}). {detail}")
+    if broken or code != 0:
+        detail = log_path.read_text(encoding="utf-8", errors="replace").strip()[-800:]
+        if not detail:
+            if code < 0:
+                detail = f"ffmpeg a été tué (signal {-code}), souvent par manque de mémoire."
+            else:
+                detail = "ffmpeg s'est arrêté sans message (souvent un manque de mémoire)."
+        raise RuntimeError(f"ffmpeg a échoué ({code}). {detail}")
     if progress:
         progress(1.0)
     return saved

@@ -80,7 +80,9 @@ def test_voice_is_added_only_when_missing():
     async def ready(method, path, key, json=None, params=None):
         return 200, {"voice_id": ELEVENLABS_VOICE_ID}, None
 
-    assert asyncio.run(ensure_library_voice("k", ready)) == "ready"
+    assert asyncio.run(ensure_library_voice("k", ready)) == ("ready", "")
+
+    seen = {}
 
     async def missing(method, path, key, json=None, params=None):
         if method == "GET" and path == f"/v1/voices/{ELEVENLABS_VOICE_ID}":
@@ -92,10 +94,65 @@ def test_voice_is_added_only_when_missing():
                 "name": "Adrian Laurent",
             }]}, None
         posts.append(path)
+        seen["json"] = json
         return 200, {"voice_id": ELEVENLABS_VOICE_ID}, None
 
-    assert asyncio.run(ensure_library_voice("k", missing)) == "added"
+    assert asyncio.run(ensure_library_voice("k", missing)) == ("added", "")
     assert posts == [f"/v1/voices/add/owner/{ELEVENLABS_VOICE_ID}"]
+    assert seen["json"]["new_name"] == "Adrian Laurent - Documentary Narrator"
+
+
+def test_tts_is_tried_before_adding_and_refusal_is_explicit(monkeypatch):
+    from app.elevenlabs import VoiceRefused, synthesize_elevenlabs
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "secret-key")
+    monkeypatch.delenv("ELEVENLABS_API_KEYS", raising=False)
+    calls = []
+
+    async def fake_http(method, path, key, json_body=None, params=None, json=None):
+        calls.append((method, path))
+        payload = json if json is not None else json_body
+        if method == "GET" and path.endswith(ELEVENLABS_VOICE_ID):
+            return 400, {"detail": {"status": "voice_not_found", "message": "voice not found"}}, None
+        if path.startswith("/v1/text-to-speech") and payload and payload.get("text") == "direct":
+            return 200, {}, b"ID3audio"
+        if path.startswith("/v1/text-to-speech"):
+            return 400, {"detail": {"message": "voice_not_found"}}, None
+        if "shared-voices" in path:
+            return 200, {"voices": [{
+                "voice_id": ELEVENLABS_VOICE_ID,
+                "public_owner_id": "owner",
+                "name": "Adrian Laurent - Documentary Narrator",
+            }]}, None
+        return 403, {"detail": {"message": "library voices are not available on this plan"}}, None
+
+    monkeypatch.setattr("app.elevenlabs._http", fake_http)
+    audio, index, _skipped = asyncio.run(synthesize_elevenlabs("direct"))
+    assert audio == b"ID3audio" and index == 1
+    assert not any(path.startswith("/v1/voices/add") for _, path in calls)
+
+    calls.clear()
+
+    async def refuse(method, path, key, json_body=None, params=None, json=None):
+        if method == "GET" and path.endswith(ELEVENLABS_VOICE_ID):
+            return 400, {"detail": "voice_not_found"}, None
+        if path.startswith("/v1/text-to-speech"):
+            return 400, {"detail": {"message": "voice_not_found"}}, None
+        if "shared-voices" in path:
+            return 200, {"voices": [{
+                "voice_id": ELEVENLABS_VOICE_ID,
+                "public_owner_id": "owner",
+                "name": "Adrian Laurent",
+            }]}, None
+        return 403, {"detail": {"message": "library voices are not available on this plan"}}, None
+
+    monkeypatch.setattr("app.elevenlabs._http", refuse)
+    try:
+        asyncio.run(synthesize_elevenlabs("bonjour"))
+    except VoiceRefused as exc:
+        assert "library voices are not available on this plan" in str(exc)
+    else:
+        raise AssertionError("le refus ElevenLabs doit remonter tel quel")
 
 
 def test_public_pages_need_no_password():

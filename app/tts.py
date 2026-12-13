@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from app.config import elevenlabs_keys
-from app.elevenlabs import synthesize_elevenlabs, voice_note
+from app.elevenlabs import VoiceRefused, synthesize_elevenlabs, voice_note
 from app.render.mix import SR, load_audio_wav
 
 log = logging.getLogger("studio.tts")
@@ -27,15 +27,18 @@ async def synthesize(text: str, dest_wav: Path) -> tuple[str, str]:
             _to_wav(mp3, dest_wav)
             mp3.unlink(missing_ok=True)
             return "elevenlabs", voice_note(index, skipped)
+        except VoiceRefused as exc:
+            log.warning("%s", exc)
+            raise
         except Exception as exc:
             safe = str(exc) if isinstance(exc, RuntimeError) else "ElevenLabs n'a pas répondu."
-            log.warning("ElevenLabs indisponible, repli local.")
+            log.warning("ElevenLabs indisponible, repli local : %s", exc)
             edge_note = f"Repli edge-tts (fr-FR-HenriNeural). {safe}"
     try:
         await _edge(text, dest_wav)
         return "edge-tts", edge_note
     except Exception as exc:
-        log.info("edge-tts indisponible (%s), repli espeak-ng.", type(exc).__name__)
+        log.warning("edge-tts indisponible (%s): %s. Repli espeak-ng.", type(exc).__name__, exc)
     _espeak(text, dest_wav)
     return "espeak-ng", "Repli hors ligne espeak-ng, sans clé ElevenLabs utilisable."
 

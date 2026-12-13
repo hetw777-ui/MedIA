@@ -10,7 +10,10 @@ import httpx
 from app.config import TAVILY_API_KEY, WEB_SEARCH
 
 log = logging.getLogger("studio.search")
-WIKI_UA = {"User-Agent": "TikTokStudio/1.0 (usage personnel; contact: local)"}
+WIKI_UA = {
+    "User-Agent": "MedIA/1.0 (personal video studio; +https://github.com/hetw777-ui/MedIA)",
+    "Accept": "application/json",
+}
 
 
 async def search_facts(query: str) -> str:
