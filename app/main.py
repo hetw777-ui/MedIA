@@ -10,8 +10,9 @@ import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.convertors import Convertor, register_url_convertor
 
 from app.auth import COOKIE, make_session, password_ok, request_ok
 from app.config import (
@@ -59,6 +60,19 @@ from app.tiktok import (
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 log = logging.getLogger("studio")
+
+
+class TikTokVerifyConvertor(Convertor[str]):
+    regex = r"tiktok[A-Za-z0-9_-]*\.txt"
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return value
+
+
+register_url_convertor("tiktokfile", TikTokVerifyConvertor())
 
 SEED = [
     ("tiktok-ego-openai", "videos", "ego", SKILLS_DIR / "tiktok-ego-openai.md"),
@@ -128,6 +142,16 @@ def terms():
 @app.get("/privacy")
 def privacy():
     return FileResponse(STATIC_DIR / "privacy.html")
+
+
+@app.get("/{filename:tiktokfile}", include_in_schema=False)
+def tiktok_site_verification(filename: str):
+    """Fichiers de vérification TikTok, servis à la racine, sans authentification."""
+    root = (STATIC_DIR / "verification").resolve()
+    path = (root / filename).resolve()
+    if path.parent != root or not path.is_file():
+        raise HTTPException(404, "Fichier introuvable.")
+    return Response(content=path.read_bytes(), media_type="text/plain")
 
 
 @app.post("/api/login")
