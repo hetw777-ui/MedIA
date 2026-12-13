@@ -529,6 +529,7 @@ const VOICE_LABEL = {
   missing: "Voix Adrian Laurent introuvable dans la bibliothèque",
   invalid: "Clé refusée",
   quota: "Quota épuisé",
+  plan: "Voix présente mais synthèse refusée par ElevenLabs (offre insuffisante)",
   rate: "Trop de requêtes",
   unknown: "Voix non vérifiée",
   refused: "Ajout de la voix bibliothèque refusé",

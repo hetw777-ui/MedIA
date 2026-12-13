@@ -19,6 +19,7 @@ async def synthesize(text: str, dest_wav: Path) -> tuple[str, str]:
     if not text:
         raise RuntimeError("texte de voix vide")
     edge_note = "Repli edge-tts (fr-FR-HenriNeural), ElevenLabs indisponible."
+    elevenlabs_reason = ""
     if elevenlabs_keys():
         try:
             audio, index, skipped = await synthesize_elevenlabs(text)
@@ -33,6 +34,7 @@ async def synthesize(text: str, dest_wav: Path) -> tuple[str, str]:
         except Exception as exc:
             safe = str(exc) if isinstance(exc, RuntimeError) else "ElevenLabs n'a pas répondu."
             log.warning("ElevenLabs indisponible, repli local : %s", exc)
+            elevenlabs_reason = safe
             edge_note = f"Repli edge-tts (fr-FR-HenriNeural). {safe}"
     try:
         await _edge(text, dest_wav)
@@ -40,7 +42,9 @@ async def synthesize(text: str, dest_wav: Path) -> tuple[str, str]:
     except Exception as exc:
         log.warning("edge-tts indisponible (%s): %s. Repli espeak-ng.", type(exc).__name__, exc)
     _espeak(text, dest_wav)
-    return "espeak-ng", "Repli hors ligne espeak-ng, sans clé ElevenLabs utilisable."
+    if elevenlabs_reason:
+        return "espeak-ng", f"Repli hors ligne espeak-ng. {elevenlabs_reason}"
+    return "espeak-ng", "Repli hors ligne espeak-ng, aucune clé ElevenLabs configurée."
 
 
 async def _edge(text: str, dest_wav: Path) -> None:

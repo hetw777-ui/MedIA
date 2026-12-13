@@ -19,7 +19,11 @@ log = logging.getLogger("studio.elevenlabs")
 API = "https://api.elevenlabs.io"
 ADRIAN_NAME = "Adrian Laurent"
 ADRIAN_LIBRARY_NAME = "Adrian Laurent - Documentary Narrator"
-FAILOVER = {"invalid", "quota", "rate", "refused", "missing"}
+FAILOVER = {"invalid", "quota", "rate", "plan", "refused", "missing"}
+
+# Dernier refus de synthèse par compte (index -> (motif, message ElevenLabs exact)).
+# Sert à la carte Réglages : « voix présente » ne veut pas dire « voix utilisable ».
+LAST_TTS_FAILURE: dict[int, tuple[str, str]] = {}
 
 
 class VoiceRefused(RuntimeError):
@@ -33,8 +37,11 @@ def classify_failure(status: int, body: Any) -> str:
     low = text.lower()
     if status == 429 or "rate limit" in low or "too_many_concurrent" in low or "system_busy" in low:
         return "rate"
-    if status == 402 or "quota_exceeded" in low or "exceeds your quota" in low or "quota exceeded" in low:
+    if "quota_exceeded" in low or "exceeds your quota" in low or "quota exceeded" in low:
         return "quota"
+    if status == 402 or "payment_required" in low or "paid_plan_required" in low or "upgrade your subscription" in low:
+        # 402 = offre insuffisante (ex. voix bibliothèque sur plan gratuit), pas un quota épuisé.
+        return "plan"
     if status == 401 or "invalid_api_key" in low or "invalid api key" in low:
         return "invalid"
     return "other"
@@ -48,6 +55,7 @@ def voice_note(index: int, skipped: list[tuple[int, str]]) -> str:
     labels = {
         "invalid": "clé refusée",
         "quota": "quota épuisé",
+        "plan": "offre ElevenLabs insuffisante pour cette voix",
         "rate": "trop de requêtes",
         "missing": "voix introuvable dans la bibliothèque",
         "refused": "ajout de la voix refusé",
@@ -113,7 +121,7 @@ async def ensure_library_voice(key: str, request: Request, voice_id: str = ELEVE
     if status == 200:
         return "ready", ""
     kind = classify_failure(status, body)
-    if kind in {"invalid", "quota", "rate"}:
+    if kind in {"invalid", "quota", "rate", "plan"}:
         return kind, api_error_message(body)
     return await _add_shared_voice(key, request, voice_id)
 
@@ -123,7 +131,7 @@ async def _add_shared_voice(key: str, request: Request, voice_id: str = ELEVENLA
         "GET", "/v1/shared-voices", key, params={"search": ADRIAN_NAME, "page_size": 30},
     )
     kind = classify_failure(status, body)
-    if status >= 300 and kind in {"invalid", "quota", "rate"}:
+    if status >= 300 and kind in {"invalid", "quota", "rate", "plan"}:
         return kind, api_error_message(body)
     voices = body.get("voices") if isinstance(body, dict) else None
     exact = next((voice for voice in voices or [] if voice.get("voice_id") == voice_id), None)
@@ -151,7 +159,7 @@ async def _add_shared_voice(key: str, request: Request, voice_id: str = ELEVENLA
     if "already" in low or "exists" in low:
         return "ready", ""
     kind = classify_failure(status, body)
-    if kind in {"invalid", "quota", "rate"}:
+    if kind in {"invalid", "quota", "rate", "plan"}:
         return kind, message
     log.warning("ElevenLabs refuse d'ajouter la voix bibliothèque (%s): %s", status, message)
     return "refused", message
@@ -201,34 +209,46 @@ async def synthesize_elevenlabs(text: str) -> tuple[bytes, int, list[tuple[int, 
         raise RuntimeError("aucune clé")
 
     async def speak(key: str) -> tuple[bool, str | None]:
+        number = keys.index(key) + 1
+
+        def fail(kind: str, message: str) -> tuple[bool, str]:
+            if message:
+                speak.details.append(f"compte {number} : {message}")
+                LAST_TTS_FAILURE[number] = (kind, message)
+                log.warning("ElevenLabs compte %s refuse la synthèse (%s) : %s", number, kind, message)
+            if kind in {"plan", "refused"}:
+                speak.refused = True
+            return False, kind
+
+        def done(audio: bytes) -> tuple[bool, None]:
+            speak.audio = audio  # type: ignore[attr-defined]
+            LAST_TTS_FAILURE.pop(number, None)
+            return True, None
+
         get_status, get_body, _audio = await _http("GET", f"/v1/voices/{ELEVENLABS_VOICE_ID}", key)
         get_kind = classify_failure(get_status, get_body)
-        if get_status != 200 and get_kind in {"invalid", "quota", "rate"}:
-            return False, get_kind
+        if get_status != 200 and get_kind in {"invalid", "quota", "rate", "plan"}:
+            return fail(get_kind, api_error_message(get_body))
         if get_status != 200:
             # La voix bibliothèque répond souvent 400 tant qu'elle n'est pas dans « Mes voix »,
             # mais l'identifiant peut quand même servir à la synthèse.
             status, body, audio = await _tts(key, text)
             if status < 300 and audio:
-                speak.audio = audio  # type: ignore[attr-defined]
-                return True, None
+                return done(audio)
+            tts_kind = classify_failure(status, body)
+            if tts_kind in {"invalid", "quota", "rate", "plan"}:
+                return fail(tts_kind, api_error_message(body))
             state, detail = await _add_shared_voice(key, _http)
-            if state in {"invalid", "quota", "rate", "missing"}:
-                speak.details.append(detail)
-                return False, state
-            if state == "refused":
-                speak.refused = True
-                speak.details.append(detail)
-                return False, "refused"
+            if state in {"invalid", "quota", "rate", "plan", "missing", "refused"}:
+                return fail(state, detail)
         status, body, audio = await _tts(key, text)
         if status < 300 and audio:
-            speak.audio = audio  # type: ignore[attr-defined]
-            return True, None
+            return done(audio)
         kind = classify_failure(status, body)
-        speak.details.append(api_error_message(body))
-        if kind in {"invalid", "quota", "rate"} or _voice_missing(status, body):
-            return False, kind if kind in {"invalid", "quota", "rate"} else "missing"
-        return False, "refused"
+        message = api_error_message(body)
+        if kind in {"invalid", "quota", "rate", "plan"}:
+            return fail(kind, message)
+        return fail("missing" if _voice_missing(status, body) else "refused", message)
 
     speak.audio = b""  # type: ignore[attr-defined]
     speak.details = []  # type: ignore[attr-defined]
@@ -236,9 +256,11 @@ async def synthesize_elevenlabs(text: str) -> tuple[bytes, int, list[tuple[int, 
     try:
         index, skipped = await speak_with_failover(keys, speak)
     except RuntimeError as exc:
+        details = [item for item in speak.details if item]
         if speak.refused:
-            details = [item for item in speak.details if item]
             raise VoiceRefused("ElevenLabs a refusé la voix bibliothèque : " + " | ".join(details)) from exc
+        if details:
+            raise RuntimeError(f"{exc} Message ElevenLabs : " + " | ".join(details)) from exc
         raise
     audio = getattr(speak, "audio", b"")
     if not audio:
@@ -257,6 +279,7 @@ async def list_account_credits() -> list[dict]:
         if status >= 300:
             row["detail"] = {
                 "invalid": "Clé refusée.",
+                "plan": "Offre ElevenLabs insuffisante.",
                 "quota": "Quota épuisé.",
                 "rate": "Trop de requêtes.",
             }.get(classify_failure(status, body), "Crédits illisibles pour le moment.")
@@ -274,6 +297,12 @@ async def list_account_credits() -> list[dict]:
             if detail:
                 row["detail"] = detail
                 log.warning("voix compte %s : %s — %s", index, state, detail)
+            failure = LAST_TTS_FAILURE.get(index)
+            if failure and state in {"ready", "added"}:
+                # La voix est dans le compte, mais la dernière synthèse a été refusée.
+                row["voice"], row["detail"] = failure
+            elif str(row["tier"] or "").lower() == "free" and state in {"ready", "added"}:
+                row["detail"] = "Offre gratuite : ElevenLabs refuse en général les voix de bibliothèque via l'API (erreur 402)."
         except Exception as exc:
             log.warning("voix compte %s non vérifiée : %s", index, exc)
             row["voice"] = "unknown"

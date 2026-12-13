@@ -169,3 +169,99 @@ def test_public_pages_need_no_password():
     assert "Conditions d'utilisation" in terms.text and "Terms of service" in terms.text
     assert "Politique de confidentialité" in privacy.text and "Privacy policy" in privacy.text
     assert client.get("/api/config").status_code == 401
+
+
+PLAN_MESSAGE = "Free users cannot use library voices via the API. Please upgrade your subscription to use this voice."
+
+
+def test_402_is_a_plan_refusal_not_a_quota():
+    body = {"detail": {"status": "payment_required", "message": PLAN_MESSAGE}}
+    assert classify_failure(402, body) == "plan"
+    assert classify_failure(402, "x") == "plan"
+    assert classify_failure(401, {"detail": {"status": "quota_exceeded"}}) == "quota"
+    assert classify_failure(402, {"detail": {"status": "quota_exceeded"}}) == "quota"
+
+
+def test_plan_refusal_on_tts_surfaces_exact_message_even_when_voice_is_in_account(monkeypatch):
+    from app.elevenlabs import LAST_TTS_FAILURE, VoiceRefused, synthesize_elevenlabs
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "secret-key")
+    monkeypatch.delenv("ELEVENLABS_API_KEYS", raising=False)
+    LAST_TTS_FAILURE.clear()
+
+    async def fake_http(method, path, key, json_body=None, params=None, json=None):
+        if method == "GET" and path.endswith(ELEVENLABS_VOICE_ID):
+            return 200, {"voice_id": ELEVENLABS_VOICE_ID}, None
+        if path.startswith("/v1/text-to-speech"):
+            return 402, {"detail": {"status": "payment_required", "message": PLAN_MESSAGE}}, None
+        raise AssertionError(path)
+
+    monkeypatch.setattr("app.elevenlabs._http", fake_http)
+    try:
+        asyncio.run(synthesize_elevenlabs("bonjour"))
+    except VoiceRefused as exc:
+        assert PLAN_MESSAGE in str(exc)
+        assert "secret-key" not in str(exc)
+    else:
+        raise AssertionError("le refus 402 doit remonter avec le message ElevenLabs")
+    assert LAST_TTS_FAILURE[1] == ("plan", PLAN_MESSAGE)
+
+
+def test_plan_refusal_is_not_swallowed_by_tts_fallback(monkeypatch, tmp_path):
+    import app.tts as tts
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "secret-key")
+    monkeypatch.delenv("ELEVENLABS_API_KEYS", raising=False)
+
+    async def fake_http(method, path, key, json_body=None, params=None, json=None):
+        if method == "GET":
+            return 200, {"voice_id": ELEVENLABS_VOICE_ID}, None
+        return 402, {"detail": {"status": "payment_required", "message": PLAN_MESSAGE}}, None
+
+    monkeypatch.setattr("app.elevenlabs._http", fake_http)
+    try:
+        asyncio.run(tts.synthesize("bonjour", tmp_path / "v.wav"))
+    except Exception as exc:
+        assert PLAN_MESSAGE in str(exc)
+    else:
+        raise AssertionError("aucun repli silencieux sur espeak quand ElevenLabs refuse la voix")
+
+
+def test_second_account_is_used_after_plan_refusal(monkeypatch):
+    from app.elevenlabs import LAST_TTS_FAILURE, synthesize_elevenlabs
+
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    monkeypatch.setenv("ELEVENLABS_API_KEYS", "free,paid")
+    LAST_TTS_FAILURE.clear()
+
+    async def fake_http(method, path, key, json_body=None, params=None, json=None):
+        if method == "GET":
+            return 200, {}, None
+        if key == "free":
+            return 402, {"detail": {"message": PLAN_MESSAGE}}, None
+        return 200, {}, b"ID3ok"
+
+    monkeypatch.setattr("app.elevenlabs._http", fake_http)
+    audio, index, skipped = asyncio.run(synthesize_elevenlabs("bonjour"))
+    assert (audio, index, skipped) == (b"ID3ok", 2, [(1, "plan")])
+
+
+def test_card_shows_recorded_refusal(monkeypatch):
+    from app.elevenlabs import LAST_TTS_FAILURE, list_account_credits
+
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "secret-key")
+    monkeypatch.delenv("ELEVENLABS_API_KEYS", raising=False)
+    LAST_TTS_FAILURE.clear()
+    LAST_TTS_FAILURE[1] = ("plan", PLAN_MESSAGE)
+
+    async def fake_http(method, path, key, json_body=None, params=None, json=None):
+        if path == "/v1/user/subscription":
+            return 200, {"character_count": 0, "character_limit": 10000, "tier": "free"}, None
+        return 200, {"voice_id": ELEVENLABS_VOICE_ID}, None
+
+    monkeypatch.setattr("app.elevenlabs._http", fake_http)
+    rows = asyncio.run(list_account_credits())
+    assert rows[0]["voice"] == "plan" and rows[0]["detail"] == PLAN_MESSAGE
+    LAST_TTS_FAILURE.clear()
+    rows = asyncio.run(list_account_credits())
+    assert rows[0]["voice"] == "ready" and "402" in rows[0]["detail"]
