@@ -21,8 +21,8 @@ STATIC_DIR = ROOT / "app" / "static"
 
 APP_BASE_URL = env("APP_BASE_URL", "http://localhost:8080").rstrip("/")
 LLM_API_KEY = env("LLM_API_KEY")
-LLM_BASE_URL = env("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-LLM_MODEL = env("LLM_MODEL", "gpt-6.2-sol")
+LLM_BASE_URL = env("LLM_BASE_URL", "https://api.x.ai/v1").rstrip("/")
+LLM_MODEL = env("LLM_MODEL", "grok-4.7")
 TAVILY_API_KEY = env("TAVILY_API_KEY")
 WEB_SEARCH = env("WEB_SEARCH", "auto").lower()
 ELEVENLABS_API_KEY = env("ELEVENLABS_API_KEY")

@@ -8,8 +8,8 @@ services:
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
       DATA_DIR: /data
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
-      LLM_MODEL: ${LLM_MODEL:-gpt-6.2-sol}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.x.ai/v1}
+      LLM_MODEL: ${LLM_MODEL:-grok-4.7}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVENLABS_API_KEYS: ${ELEVENLABS_API_KEYS:-}
       ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-dA8FBAV3PyQ1kS8tHqyE}

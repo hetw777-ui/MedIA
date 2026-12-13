@@ -20,12 +20,12 @@ from app.tts import synthesize, voice_samples
 log = logging.getLogger("studio.pipeline")
 
 STEPS = [
-    ("analyse", "Analyse du sujet"),
-    ("recherche", "Recherche des faits"),
-    ("script", "Script"),
-    ("univers", "Univers visuel et plans"),
+    ("analyse", "Compréhension du sujet"),
+    ("recherche", "Recherche & angles"),
+    ("script", "Structure du script"),
+    ("univers", "Univers visuel"),
     ("voix", "Voix"),
-    ("rendu", "Rendu"),
+    ("rendu", "Génération du contenu"),
     ("controles", "Contrôles"),
 ]
 

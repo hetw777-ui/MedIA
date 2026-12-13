@@ -24,7 +24,9 @@ Pages publiques, sans mot de passe, pour la revue TikTok :
 - `https://votre-domaine/terms`
 - `https://votre-domaine/privacy`
 
-Le mode démo (pas de `LLM_API_KEY`) affiche une réflexion simulée, adaptée au sujet, et **rend une vraie vidéo** avec le moteur Python (Pillow, ffmpeg, espeak-ng ou edge-tts). Avec les clés, le même écran appelle le LLM et ElevenLabs.
+Le bouton **Idées**, à côté du sujet, propose 6 à 8 pistes selon l'agent (explications Ego, boucles Suno, mini-pubs réalistes). Un clic remplit le sujet, que vous pouvez encore modifier avant de lancer. Les résultats restent en cache une heure ; **Actualiser** relance la recherche. Avec `LLM_API_KEY`, Grok interroge le web et X (`web_search`, `x_search`). Si cette recherche échoue et que `TAVILY_API_KEY` est définie, Tavily prend le relais. Sinon le modèle répond seul et le panneau indique « tendances non vérifiées ». Sans clé, ce sont des exemples de démo.
+
+Le mode démo (pas de `LLM_API_KEY`) affiche une réflexion simulée, adaptée au sujet, et **rend une vraie vidéo** avec le moteur Python (Pillow, ffmpeg, espeak-ng ou edge-tts). Avec les clés, le même écran appelle Grok et ElevenLabs.
 
 Sans Docker, avec ffmpeg et espeak-ng installés :
 
@@ -57,10 +59,10 @@ La voix, s'il y a une clé : **une seule** génération ElevenLabs réussie, voi
 | `APP_PASSWORD` | Mot de passe de l'interface. Obligatoire sur Railway. |
 | `APP_BASE_URL` | URL publique, sans slash final. Sert à l'URI TikTok. |
 | `DATA_DIR` | Vidéos, skills modifiés, jeton TikTok. Dans Docker : `/data`. |
-| `LLM_API_KEY` | Clé OpenAI. Vide = mode démo. |
-| `LLM_BASE_URL` | Défaut `https://api.openai.com/v1`. |
-| `LLM_MODEL` | Défaut `gpt-6.2-sol`. |
-| `TAVILY_API_KEY` | Recherche web facultative. Sans clé : Wikipédia. |
+| `LLM_API_KEY` | Clé xAI. Vide = mode démo. |
+| `LLM_BASE_URL` | Défaut `https://api.x.ai/v1`. |
+| `LLM_MODEL` | Défaut `grok-4.7`. |
+| `TAVILY_API_KEY` | Recherche web facultative. Sans clé : Wikipédia pour les faits, et pas de repli Tavily pour les idées. |
 | `WEB_SEARCH` | `auto` (défaut) ou `off`. |
 | `ELEVENLABS_API_KEY` | Une clé voix. Essayée en premier si elle est définie. |
 | `ELEVENLABS_API_KEYS` | Clés supplémentaires, séparées par des virgules. |
@@ -91,9 +93,9 @@ Valeurs à poser sur Railway. Les secrets n'ont pas de valeur par défaut.
 | `APP_BASE_URL` | URL HTTPS du service, sans slash final |
 | `DATA_DIR` | `/data` (déjà dans l'image) |
 | `PORT` | fourni par Railway, ne pas le fixer |
-| `LLM_API_KEY` | clé OpenAI |
-| `LLM_BASE_URL` | `https://api.openai.com/v1` |
-| `LLM_MODEL` | `gpt-6.2-sol` |
+| `LLM_API_KEY` | clé xAI |
+| `LLM_BASE_URL` | `https://api.x.ai/v1` |
+| `LLM_MODEL` | `grok-4.7` |
 | `TAVILY_API_KEY` | vide |
 | `WEB_SEARCH` | `auto` |
 | `ELEVENLABS_API_KEY` | vide, ou une clé |

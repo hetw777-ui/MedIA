@@ -10,12 +10,12 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 const STEP_TITLES = {
-  analyse: "Analyse du sujet",
-  recherche: "Recherche des faits",
-  script: "Script",
-  univers: "Univers visuel et plans",
+  analyse: "Compréhension du sujet",
+  recherche: "Recherche & angles",
+  script: "Structure du script",
+  univers: "Univers visuel",
   voix: "Voix",
-  rendu: "Rendu",
+  rendu: "Génération du contenu",
   controles: "Contrôles",
 };
 
@@ -88,6 +88,7 @@ document.querySelectorAll(".agent").forEach((button) => {
     if (state.agent === "entreprise") state.style = "entreprise";
     if (state.agent === "videos") state.style = document.querySelector(".chip.active").dataset.style;
     fillSkills();
+    if (!$("ideas-panel").hidden) loadIdeas(false);
   });
 });
 
@@ -112,13 +113,116 @@ function fillSkills() {
   });
 }
 
+let ideasSource = null;
+let ideasTicket = 0;
+
+function loadIdeas(refresh) {
+  if (ideasSource) ideasSource.close();
+  const ticket = ++ideasTicket;
+  const button = $("ideas-btn");
+  button.disabled = true;
+  button.textContent = "Recherche…";
+  $("ideas-panel").hidden = false;
+  $("ideas-list").innerHTML = "";
+  $("ideas-think").textContent = "";
+  $("ideas-note").textContent = "";
+  const params = new URLSearchParams({ agent: state.agent, stream: "1" });
+  if (refresh) params.set("refresh", "1");
+  const source = new EventSource(`/api/ideas?${params}`);
+  ideasSource = source;
+  let done = false;
+  const finish = () => {
+    if (ticket !== ideasTicket) return;
+    button.disabled = false;
+    button.textContent = "Idées";
+  };
+  source.onmessage = (message) => {
+    if (ticket !== ideasTicket) return;
+    const event = JSON.parse(message.data);
+    if (event.type === "token" && event.text) {
+      const box = $("ideas-think");
+      box.textContent += (box.textContent ? "\n" : "") + event.text;
+    }
+    if (event.type === "ideas") {
+      done = true;
+      source.close();
+      renderIdeas(event);
+      finish();
+    }
+    if (event.type === "error") {
+      done = true;
+      source.close();
+      $("ideas-note").textContent = event.message || "Impossible de charger les idées.";
+      finish();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    if (done || ticket !== ideasTicket) return;
+    done = true;
+    if (!$("ideas-list").childElementCount) {
+      $("ideas-note").textContent = "La recherche a été interrompue.";
+    }
+    finish();
+  };
+}
+
+function renderIdeas(data) {
+  $("ideas-panel").hidden = false;
+  const bits = [];
+  if (data.label) bits.push(data.label);
+  if (data.cached) bits.push("en cache, moins d'une heure");
+  $("ideas-note").textContent = bits.join(" · ");
+  const list = $("ideas-list");
+  list.innerHTML = "";
+  (data.ideas || []).forEach((idea) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "idea";
+    const title = document.createElement("strong");
+    title.textContent = idea.title || "";
+    const hook = document.createElement("span");
+    hook.className = "hook";
+    hook.textContent = idea.hook || "";
+    const why = document.createElement("span");
+    why.className = "why";
+    why.textContent = idea.why || "";
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    const pill = document.createElement("span");
+    pill.className = "pill";
+    pill.textContent = idea.duration || "";
+    meta.appendChild(pill);
+    if (idea.source_url) {
+      const link = document.createElement("a");
+      link.href = idea.source_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = idea.source_name || "Source";
+      link.addEventListener("click", (event) => event.stopPropagation());
+      meta.appendChild(link);
+    }
+    card.append(title, hook, why, meta);
+    card.addEventListener("click", () => {
+      $("subject").value = idea.subject || idea.hook || idea.title || "";
+      $("subject").focus();
+    });
+    list.appendChild(card);
+  });
+}
+
+$("ideas-btn").addEventListener("click", () => loadIdeas(false));
+$("ideas-refresh").addEventListener("click", () => loadIdeas(true));
+
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = $("go");
   button.disabled = true;
   $("result").hidden = true;
   $("live").hidden = false;
+  $("stream-flag").hidden = false;
   $("steps").innerHTML = "";
+  $("job-bar").style.width = "0%";
   try {
     const form = new FormData();
     form.set("agent", state.agent);
@@ -132,10 +236,11 @@ $("composer").addEventListener("submit", async (event) => {
     const job = await api("/api/jobs", { method: "POST", body: form });
     await follow(job.job_id);
   } catch (error) {
-    addStep("analyse", "Analyse du sujet");
+    addStep("analyse", STEP_TITLES.analyse);
     stepText("analyse", error.message);
   } finally {
     button.disabled = false;
+    $("stream-flag").hidden = true;
   }
 });
 
@@ -144,8 +249,24 @@ function addStep(id, title) {
   const item = document.createElement("li");
   item.className = "step";
   item.id = `step-${id}`;
-  item.innerHTML = `<h3>${title}</h3><p></p><div class="bar"><span></span></div>`;
+  const icon = document.createElement("span");
+  icon.className = `step-ico ${id}`;
+  icon.setAttribute("aria-hidden", "true");
+  const body = document.createElement("div");
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+  const text = document.createElement("p");
+  body.append(heading, text);
+  item.append(icon, body);
   $("steps").appendChild(item);
+}
+
+function paintJobBar(extra = 0) {
+  const nodes = [...document.querySelectorAll("#steps .step")];
+  if (!nodes.length) return;
+  const done = nodes.filter((node) => node.classList.contains("done")).length;
+  const value = Math.max(0, Math.min(1, (done + extra) / nodes.length));
+  $("job-bar").style.width = `${Math.round(value * 100)}%`;
 }
 
 function stepText(id, text) {
@@ -163,7 +284,10 @@ function follow(jobId) {
       }
       if (event.type === "step") {
         addStep(event.step, STEP_TITLES[event.step] || event.step);
-        document.getElementById(`step-${event.step}`).classList.add(event.status);
+        const node = document.getElementById(`step-${event.step}`);
+        node.classList.remove("running", "done");
+        node.classList.add(event.status);
+        paintJobBar();
       }
       if (event.type === "token") {
         addStep(event.step, STEP_TITLES[event.step] || event.step);
@@ -172,10 +296,7 @@ function follow(jobId) {
         box.classList.add("running");
         box.scrollIntoView({ block: "nearest" });
       }
-      if (event.type === "progress") {
-        const bar = document.querySelector(`#step-${event.step} .bar span`);
-        if (bar) bar.style.width = `${Math.round(event.value * 100)}%`;
-      }
+      if (event.type === "progress") paintJobBar(Number(event.value) || 0);
       if (event.type === "done") {
         source.close();
         showVideo(event);
@@ -183,7 +304,7 @@ function follow(jobId) {
       }
       if (event.type === "error") {
         source.close();
-        addStep("controles", "Contrôles");
+        addStep("controles", STEP_TITLES.controles);
         stepText("controles", event.message);
         resolve();
       }
@@ -198,7 +319,10 @@ function follow(jobId) {
 function showVideo(event) {
   state.videoId = event.video_id;
   $("result").hidden = false;
-  $("player").src = `/api/videos/${event.video_id}/file?t=${Date.now()}`;
+  if ($("phone-empty")) $("phone-empty").hidden = true;
+  const player = $("player");
+  player.controls = true;
+  player.src = `/api/videos/${event.video_id}/file?t=${Date.now()}`;
   $("script").textContent = event.script || "";
   $("caption").textContent = event.caption || "";
   $("tags").textContent = (event.hashtags || []).join(" ");
@@ -409,6 +533,33 @@ const VOICE_LABEL = {
   unknown: "Voix non vérifiée",
 };
 
+async function loadCredits() {
+  const card = $("credits");
+  if (!card) return;
+  try {
+    const data = await api("/api/elevenlabs/accounts");
+    const known = (data.accounts || []).filter((account) => typeof account.remaining_characters === "number");
+    if (!known.length) {
+      card.hidden = true;
+      return;
+    }
+    const remaining = known.reduce((sum, account) => sum + account.remaining_characters, 0);
+    const limits = known.filter((account) => typeof account.character_limit === "number");
+    const limit = limits.reduce((sum, account) => sum + account.character_limit, 0);
+    card.hidden = false;
+    $("credits-left").textContent = remaining.toLocaleString("fr-CH");
+    if (limit > 0) {
+      $("credits-limit").textContent = ` / ${limit.toLocaleString("fr-CH")}`;
+      $("credits-bar").style.width = `${Math.max(0, Math.min(100, (remaining / limit) * 100))}%`;
+    } else {
+      $("credits-limit").textContent = " caractères";
+      $("credits-bar").style.width = "100%";
+    }
+  } catch {
+    card.hidden = true;
+  }
+}
+
 async function loadAccounts() {
   const box = $("accounts");
   box.innerHTML = "<p class='lead'>Lecture des comptes…</p>";
@@ -428,6 +579,7 @@ async function loadAccounts() {
       article.innerHTML = `<strong>Compte ${account.index}</strong><p class="muted">${credits}</p><p class="muted">${voice}</p>`;
       box.appendChild(article);
     });
+    loadCredits();
   } catch (error) {
     box.innerHTML = `<p class="error">${error.message}</p>`;
   }
@@ -448,6 +600,7 @@ async function boot() {
     $("demo-banner").textContent += " Mot de passe local par défaut : changez APP_PASSWORD avant toute mise en ligne.";
   }
   fillSkills();
+  loadCredits();
   const params = new URLSearchParams(location.search);
   if (params.get("vue")) openView(params.get("vue"));
 }

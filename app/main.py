@@ -45,6 +45,7 @@ from app.db import (
     update_publish,
 )
 from app.elevenlabs import list_account_credits
+from app.ideas import AGENTS, get_ideas
 from app.pipeline import Job, run_job
 from app.tiktok import (
     PRIVACY_LABELS,
@@ -144,6 +145,11 @@ def privacy():
     return FileResponse(STATIC_DIR / "privacy.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(STATIC_DIR / "favicon.ico", media_type="image/x-icon")
+
+
 @app.get("/{filename:tiktokfile}", include_in_schema=False)
 def tiktok_site_verification(filename: str):
     """Fichiers de vérification TikTok, servis à la racine, sans authentification."""
@@ -196,6 +202,54 @@ def config():
         "privacy_labels": PRIVACY_LABELS,
         "default_password": app_password() == "studio",
     }
+
+
+def _sse(payload: dict) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@app.get("/api/ideas")
+async def ideas(agent: str = "", refresh: int = 0, stream: int = 0):
+    if agent not in AGENTS:
+        raise HTTPException(400, "Agent inconnu.")
+    if not stream:
+        try:
+            return await get_ideas(agent, refresh=bool(refresh))
+        except RuntimeError:
+            log.exception("idées")
+            raise HTTPException(502, "Les idées n'ont pas pu être préparées.")
+
+    async def body():
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def on_status(text: str) -> None:
+            await queue.put({"type": "token", "step": "recherche", "text": text})
+
+        async def run() -> None:
+            try:
+                result = await get_ideas(agent, refresh=bool(refresh), on_status=on_status)
+                await queue.put({"type": "ideas", **result})
+            except Exception:
+                log.exception("idées")
+                await queue.put({"type": "error", "message": "Les idées n'ont pas pu être préparées."})
+            await queue.put(None)
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield _sse(item)
+        finally:
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    return StreamingResponse(body(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/elevenlabs/accounts")

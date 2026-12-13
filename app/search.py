@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import httpx
 
@@ -18,22 +19,32 @@ async def search_facts(query: str) -> str:
     query = (query or "").strip()
     if not query:
         return ""
-    if TAVILY_API_KEY and WEB_SEARCH in {"auto", "tavily", "on", "true"}:
+    if tavily_key() and WEB_SEARCH in {"auto", "tavily", "on", "true"}:
         text = await _tavily(query)
         if text:
             return text
     return await _wikipedia(query)
 
 
-async def _tavily(query: str) -> str:
+def tavily_key() -> str:
+    if "TAVILY_API_KEY" in os.environ:
+        return os.environ.get("TAVILY_API_KEY", "").strip()
+    return (TAVILY_API_KEY or "").strip()
+
+
+async def tavily_hits(query: str, max_results: int = 6) -> list[dict]:
+    key = tavily_key()
+    query = (query or "").strip()
+    if not key or not query:
+        return []
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(
                 "https://api.tavily.com/search",
                 json={
-                    "api_key": TAVILY_API_KEY,
+                    "api_key": key,
                     "query": query,
-                    "max_results": 3,
+                    "max_results": max_results,
                     "include_answer": True,
                     "search_depth": "basic",
                 },
@@ -41,14 +52,31 @@ async def _tavily(query: str) -> str:
         data = response.json()
     except Exception as exc:
         log.info("tavily indisponible: %s", exc)
-        return ""
-    lines = []
+        return []
+    hits = []
     answer = (data.get("answer") or "").strip()
     if answer:
-        lines.append(answer)
-    for item in (data.get("results") or [])[:3]:
+        hits.append({"title": "Synthèse", "url": "", "content": answer[:500]})
+    for item in (data.get("results") or [])[:max_results]:
+        url = str(item.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            url = ""
         title = (item.get("title") or "").strip()
         content = (item.get("content") or "").strip().replace("\n", " ")
+        if title or content or url:
+            hits.append({"title": title, "url": url, "content": content[:400]})
+    return hits
+
+
+async def _tavily(query: str) -> str:
+    hits = await tavily_hits(query, max_results=3)
+    lines = []
+    for item in hits:
+        if item["title"] == "Synthèse":
+            lines.append(item["content"])
+            continue
+        title = item["title"]
+        content = item["content"]
         if title or content:
             lines.append(f"{title} — {content[:320]}".strip(" —"))
     return "\n".join(lines)[:1800]
