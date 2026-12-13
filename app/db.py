@@ -103,6 +103,30 @@ def rename_builtin_skills() -> None:
             )
 
 
+# Formulations retirées du skill Croquis Stickman (identifiant inchangé : tiktok-ego-dimensions).
+SKILL_TEXT_FIXES = [
+    ("stickman expressif façon « Steve »", "stickman expressif"),
+    ("un stickman (type « Steve ») et", "un stickman et"),
+    ("Le Stickman (façon « Steve »)", "Le Stickman"),
+]
+
+
+def clean_skill_texts() -> None:
+    """Retire les anciennes formulations des skills intégrés déjà enregistrés, sans écraser le reste du texte."""
+    with _lock, connect() as conn:
+        rows = conn.execute("SELECT id, body FROM skills WHERE builtin = 1").fetchall()
+        for row in rows:
+            body = row["body"] or ""
+            fixed = body
+            for old, new in SKILL_TEXT_FIXES:
+                fixed = fixed.replace(old, new)
+            if fixed != body:
+                conn.execute(
+                    "UPDATE skills SET body = ?, updated_at = ? WHERE id = ?",
+                    (fixed, time.time(), row["id"]),
+                )
+
+
 def _frontmatter(raw: str, fallback: str) -> tuple[str, str]:
     name, description = fallback, ""
     if raw.startswith("---"):

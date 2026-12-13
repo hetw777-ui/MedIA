@@ -37,3 +37,20 @@ def test_skill_display_names_are_renamed_but_ids_stay(tmp_path, monkeypatch):
     assert names["tiktok-ego-openai"] == "Documentaire HD"
     assert names["tiktok-ego-dimensions"] == "Croquis Stickman"
     assert "8-bit" in names["tiktok-8-bit-video"]
+
+
+def test_steve_removed_from_stickman_skill(tmp_path, monkeypatch):
+    import app.db as db
+    from pathlib import Path
+
+    text = Path("skills/tiktok-ego-dimensions.md").read_text(encoding="utf-8")
+    assert "steve" not in text.lower()
+    db.init_db()
+    with db.connect() as conn:
+        conn.execute("DELETE FROM skills WHERE id = 'x'")
+        conn.execute(
+            "INSERT INTO skills (id, agent, style, name, description, body, builtin, updated_at) VALUES ('x','videos','dimensions','n','',?,1,0)",
+            ("stickman expressif façon « Steve », Le Stickman (façon « Steve »), un stickman (type « Steve ») et",),
+        )
+    db.clean_skill_texts()
+    assert "steve" not in db.get_skill("x")["body"].lower()

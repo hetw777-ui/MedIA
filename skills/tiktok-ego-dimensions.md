@@ -8,12 +8,12 @@ description: >-
 ---
 # Production de vidéos TikTok — Style Ego Dimensions (Stickman Noir & Blanc, 9:16, français)
 
-Recette pour produire une vidéo TikTok verticale 9:16 (30 s à 1 min 05) **sans aucun effet 8-bit**, inspirée de la direction artistique et narrative de la vidéo d'Ego *« Les dimensions expliquées par un stickman »* : noir et blanc minimaliste façon papier/crayon, stickman expressif façon « Steve », plans cinéma variés à chaque nouvelle idée, effets immersifs et ludiques, schémas géométriques au trait fin et humour pince-sans-rire.
+Recette pour produire une vidéo TikTok verticale 9:16 (30 s à 1 min 05) **sans aucun effet 8-bit**, inspirée de la direction artistique et narrative de la vidéo d'Ego *« Les dimensions expliquées par un stickman »* : noir et blanc minimaliste façon papier/crayon, stickman expressif, plans cinéma variés à chaque nouvelle idée, effets immersifs et ludiques, schémas géométriques au trait fin et humour pince-sans-rire.
 
 ## 1. Script et narration (Audio-First)
 1. **Accroche obligatoire** : toujours commencer dès la première seconde par une **question intéressante** qui intrigue immédiatement.
 2. **Ton et mise en scène façon Ego (Dimensions)** :
-   - Le narrateur joue un **« savant » posé, drôle et pince-sans-rire** qui mène une expérience sur un stickman (type « Steve ») et lui parle directement, ainsi qu'au public.
+   - Le narrateur joue un **« savant » posé, drôle et pince-sans-rire** qui mène une expérience sur un stickman et lui parle directement, ainsi qu'au public.
    - Phrases courtes, claires, rythmées, pédagogiques mais amusantes, conclues par une chute ou un mini « rapport d'expérience ».
 3. **Voix-off (Audio-First)** :
    - **Voix officielle ElevenLabs** : **Adrian Laurent - Documentary Narrator** (`voice_id`: `dA8FBAV3PyQ1kS8tHqyE`, modèle `eleven_multilingual_v2`, `generations_count: 1`). En dernier recours si ElevenLabs est indisponible, `edge-tts` (`fr-FR-HenriNeural`, vitesse `0%`). Ne **jamais** utiliser le clonage local XTTS-v2.
@@ -32,7 +32,7 @@ Recette pour produire une vidéo TikTok verticale 9:16 (30 s à 1 min 05) **sans
 ## 3. Direction artistique & effets immersifs (Noir & Blanc intégral, Haute Définition 1080×1920)
 1. **Résolution native** : rendre directement en **1080×1920** (30 fps, traits vectoriels/dessinés nets avec antialiasing propre, **zéro effet pixel art / 8-bit**).
 2. **Palette strictement Noir, Blanc et Gris** : fond papier légèrement texturé (`#F7F7F5` / `#ECECE8`), encre noire (`#111111`), gris d'ombrage (`#6E6E6E`, `#BDBDBD`), séquences en négatif noir (`#0B0B0B`) + traits blancs (`#F7F7F5`), et accent rouge griffonné ultra-rare (`#D92626`) pour une flèche ou un mot-clé.
-3. **Le Stickman (façon « Steve »)** : silhouette noire pleine, grosse tête ronde, **deux petits yeux blancs en points**, membres épais arrondis, très expressif.
+3. **Le Stickman** : silhouette noire pleine, grosse tête ronde, **deux petits yeux blancs en points**, membres épais arrondis, très expressif.
 4. **Effets immersifs et ludiques sur les éléments montrés** : donner vie aux schémas et objets à l'écran avec des effets dessinés ludiques (lignes de vitesse, ondes de choc concentriques, rebonds élastiques, flèches et annotations qui se tracent à la main, petites étincelles/gouttes d'expression autour du stickman, secousses de caméra sur les chocs, bascules en négatif et compteurs/cadrans animés).
 5. **Repères visuels & mise en page 9:16** : petite étiquette sobre d'étape en coin, vitre d'observation et cadran gradué utilisés sur les plans d'ensemble ou en insert dédié (sans figer tous les plans dans le même cadre), sous-titres sobres bien aérés et placés assez haut pour rester clairement au-dessus de l'interface basse TikTok (`y = 1320..1500`, zone basse `y > 1520` libre).
 
