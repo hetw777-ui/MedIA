@@ -98,6 +98,8 @@ SEED = [
     ("tiktok-8-bit-video", "videos", "8bit", SKILLS_DIR / "tiktok-8-bit-video.md"),
     ("tiktok-music", "music", "music", SKILLS_DIR / "tiktok-music.md"),
     ("tiktok-entreprise", "entreprise", "entreprise", SKILLS_DIR / "tiktok-entreprise.md"),
+    ("documentaire-archives", "videos", "archives", SKILLS_DIR / "documentaire-archives.md"),
+    ("motion-explicatif-neon", "videos", "neon", SKILLS_DIR / "motion-explicatif-neon.md"),
 ]
 
 JOBS: dict[str, Job] = {}
