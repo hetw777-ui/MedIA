@@ -1,8 +1,8 @@
 ---
-name: Documentaire archives
+name: Enquête Archives
 description: Enquête historique verticale, images d'archives, étiquette de chapitre, grand titre et sous-titres en pastille avec le mot important en doré. Ton oral et familier, fin ouverte.
 ---
-# Skill — Documentaire archives (enquête historique verticale)
+# Skill — Enquête Archives (enquête historique verticale)
 
 À coller dans ChatGPT ou à utiliser comme recette de production. Ce skill décrit le type de vidéo de référence de 3 minutes : un documentaire d'enquête, sombre et cinématographique, construit sur des images d'archives, des tablettes, des gravures et des photos, avec un ton oral et familier.
 

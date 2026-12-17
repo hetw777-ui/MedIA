@@ -96,6 +96,7 @@ def seed_skills(files: list[tuple[str, str, str, Path]]) -> None:
 RENAMED_SKILLS = {
     "tiktok-ego-openai": ("TikTok Ego OpenAI", "Documentaire HD"),
     "tiktok-ego-dimensions": ("TikTok Ego Dimensions", "Croquis Stickman"),
+    "documentaire-archives": ("Documentaire archives", "Enquête Archives"),
 }
 
 
@@ -113,6 +114,10 @@ def rename_builtin_skills() -> None:
 SKILL_TEXT_FIXES = [
     ("stickman expressif façon « Steve »", "stickman expressif"),
     ("un stickman (type « Steve ») et", "un stickman et"),
+    # « Documentaire archives » renommé « Enquête Archives » (plus de doublon avec « Documentaire HD »).
+    ("name: Documentaire archives", "name: Enquête Archives"),
+    ("# Skill — Documentaire archives", "# Skill — Enquête Archives"),
+    ("pas familier comme le documentaire archives", "pas familier comme l'Enquête Archives"),
     ("Le Stickman (façon « Steve »)", "Le Stickman"),
 ]
 

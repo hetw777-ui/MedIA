@@ -100,6 +100,9 @@ SEED = [
     ("tiktok-entreprise", "entreprise", "entreprise", SKILLS_DIR / "tiktok-entreprise.md"),
     ("documentaire-archives", "videos", "archives", SKILLS_DIR / "documentaire-archives.md"),
     ("motion-explicatif-neon", "videos", "neon", SKILLS_DIR / "motion-explicatif-neon.md"),
+    ("duel-split-screen", "videos", "splitscreen", SKILLS_DIR / "duel-split-screen.md"),
+    ("vitrine-lieu-15s", "videos", "vitrine", SKILLS_DIR / "vitrine-lieu-15s.md"),
+    ("promo-cinema-pov", "videos", "pov", SKILLS_DIR / "promo-cinema-pov.md"),
 ]
 
 JOBS: dict[str, Job] = {}

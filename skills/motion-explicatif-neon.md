@@ -19,7 +19,7 @@ Répondre à une question de curiosité du quotidien en 40 secondes, avec une id
 
 ## Ton de la voix
 - Français clair, tutoiement, phrases courtes.
-- Ton calme et curieux, pas familier comme le documentaire archives.
+- Ton calme et curieux, pas familier comme l'Enquête Archives.
 - La référence commence par la question : « Pourquoi le temps accélère ? »
 - Voix de production par défaut pour le français : ElevenLabs Adrian Laurent, sauf si une autre voix est demandée.
 
