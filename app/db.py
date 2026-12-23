@@ -101,6 +101,8 @@ RENAMED_SKILLS = {
 
 
 def rename_builtin_skills() -> None:
+    with _lock, connect() as conn:
+        conn.execute("UPDATE skills SET agent = 'videos' WHERE id = 'pub-dynamique-produit' AND builtin = 1")
     """Renomme les skills déjà enregistrés, sans toucher aux identifiants ni aux skills modifiés par l'utilisateur."""
     with _lock, connect() as conn:
         for skill_id, (old, new) in RENAMED_SKILLS.items():

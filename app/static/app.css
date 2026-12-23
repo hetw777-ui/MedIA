@@ -169,7 +169,7 @@ button:disabled { opacity: 0.55; }
 }
 .prompt .bulb { color: #efeaff; }
 .tools { margin-top: 0.85rem; display: grid; gap: 0.55rem; }
-.styles { display: flex; gap: 0.4rem; overflow: auto; }
+.styles { display: flex; flex-wrap: wrap; gap: 0.4rem; overflow: auto; }
 .chip {
   background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
   border-radius: 999px; padding: 0.45rem 0.75rem; white-space: nowrap;

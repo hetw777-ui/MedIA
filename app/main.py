@@ -103,7 +103,7 @@ SEED = [
     ("duel-split-screen", "videos", "splitscreen", SKILLS_DIR / "duel-split-screen.md"),
     ("vitrine-lieu-15s", "videos", "vitrine", SKILLS_DIR / "vitrine-lieu-15s.md"),
     ("promo-cinema-pov", "videos", "pov", SKILLS_DIR / "promo-cinema-pov.md"),
-    ("pub-dynamique-produit", "entreprise", "pub-dynamique", SKILLS_DIR / "pub-dynamique-produit.md"),
+    ("pub-dynamique-produit", "videos", "pub-dynamique", SKILLS_DIR / "pub-dynamique-produit.md"),
 ]
 
 JOBS: dict[str, Job] = {}
@@ -344,7 +344,7 @@ async def create_job(
 ):
     if agent not in {"videos", "music", "entreprise"}:
         raise HTTPException(400, "Agent inconnu.")
-    if agent == "videos" and style not in {"ego", "dimensions", "8bit"}:
+    if agent == "videos" and style not in {"ego", "dimensions", "8bit", "pub-dynamique"}:
         style = "ego"
     if agent == "music":
         style = "music"
